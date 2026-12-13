@@ -1,7 +1,7 @@
 # ==============================================================================
 # JavaDrill Multi-Stage Production Dockerfile
 # Stage 1: Builder (Node.js 22 + build tools for React & TypeScript)
-# Stage 2: Production Runtime (Node.js 22 + OpenJDK 21 JDK sandbox + Litestream)
+# Stage 2: Production Runtime (Node.js 22 + OpenJDK 25 JDK sandbox + Litestream)
 # ==============================================================================
 
 # ------------------------------------------------------------------------------
@@ -31,10 +31,10 @@ RUN npm prune --omit=dev
 # ------------------------------------------------------------------------------
 # Stage 2: Production Runtime
 # ------------------------------------------------------------------------------
-FROM eclipse-temurin:21-jdk-jammy AS runtime
+FROM eclipse-temurin:25-jdk-noble AS runtime
 
 LABEL maintainer="ZeeroIQ Platform Team"
-LABEL description="DrillWithMe Production Container with Node.js 22, OpenJDK 21, and Litestream"
+LABEL description="DrillWithMe Production Container with Node.js 22, OpenJDK 25, and Litestream"
 
 # Install curl for container healthcheck and ca-certificates
 RUN apt-get update && \
@@ -54,7 +54,7 @@ RUN case "${TARGETARCH:-amd64}" in \
     tar -xz -C /usr/local/bin && \
     chmod +x /usr/local/bin/litestream
 
-# Verify during image build that OpenJDK 21, Node.js 22, and Litestream run smoothly
+# Verify during image build that OpenJDK 25, Node.js 22, and Litestream run smoothly
 RUN javac -version && java -version && node -v && litestream version
 
 # Create dedicated unprivileged non-root user and group

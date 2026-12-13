@@ -1,6 +1,6 @@
 # DwM ☕⚡
 
-> A production-grade, bare-minimum LeetCode-style coding drill platform built exclusively for Java. Features an isolated OpenJDK 21 sandboxed runner, silent anonymous visitor tracking, a split-pane Monaco code editor, and a hidden administrative observability dashboard.
+> A production-grade, bare-minimum LeetCode-style coding drill platform built exclusively for Java. Features an isolated OpenJDK 25 sandboxed runner, silent anonymous visitor tracking, a split-pane Monaco code editor, and a hidden administrative observability dashboard.
 
 ---
 
@@ -27,7 +27,7 @@
 
 **DrillWithMe** delivers an unopinionated, zero-friction coding drill experience for Java engineers. Users can immediately begin solving classic algorithmic problems without creating an account or authenticating. Meanwhile, every visitor is silently tracked with an anonymous cookie-backed session that correlates their visits, page views, and code submissions.
 
-The platform is designed to deploy as a **single, self-contained multi-stage Docker container** packing both a modern **Node.js 22** runtime (serving React 18 and Express) and a hardened **OpenJDK 21 JDK** sandbox capable of compiling and executing untrusted user submissions under strict OS-level and JVM resource caps.
+The platform is designed to deploy as a **single, self-contained multi-stage Docker container** packing both a modern **Node.js 22** runtime (serving React 18 and Express) and a hardened **OpenJDK 25 JDK** sandbox capable of compiling and executing untrusted user submissions under strict OS-level and JVM resource caps.
 
 ---
 
@@ -55,7 +55,7 @@ dwm/
 │   └── tests/                  # Vitest suite (runner, db, api integration)
 ├── scripts/
 │   └── hash-password.mjs       # Scrypt password hashing utility for admin credentials
-├── Dockerfile                  # Multi-stage build (Node 22 + OpenJDK 21)
+├── Dockerfile                  # Multi-stage build (Node 22 + OpenJDK 25)
 ├── docker-compose.yml          # Production-ready Compose with persistent volume
 └── .github/workflows/ci.yml    # GitHub Actions workflow
 ```
@@ -113,11 +113,11 @@ flowchart TD
 - **Admin Problem Management (`/itsme` -> "Problems"):** Complete CRUD interface for official Java problems: title, slug auto-generation, difficulty, Markdown preview, starter code, test harness code ("Load Example Harness" button), dynamic test cases builder, publish/draft toggle, and dry-run verification.
 - **One-Click Promotion Workflow (`/itsme` -> "Anonymous Problems"):** Admins can inspect unique custom problems practiced anonymously, view run history and outputs, and promote any custom drill into an official published problem with pre-populated fields.
 - **Production Monaco Editor:** Rich Java syntax highlighting, automatic indentation, bracket matching, and shortcut bindings (`Ctrl+Enter` / `Cmd+Enter` to run tests).
-- **Hardened OpenJDK 21 Sandbox:** Runs real `javac` and `java` binaries directly with process group isolation, detached killing (`SIGKILL` to entire tree), JVM heap limits, strict CPU allocation, stdout/stderr truncation caps, and AST/regex escape prevention.
+- **Hardened OpenJDK 25 Sandbox:** Runs real `javac` and `java` binaries directly with process group isolation, detached killing (`SIGKILL` to entire tree), JVM heap limits, strict CPU allocation, stdout/stderr truncation caps, and AST/regex escape prevention.
 - **Concurrent Execution Throttling:** Bounded in-process FIFO execution queue preventing CPU exhaustion and OOM crashes from concurrent compiles.
 - **Hidden Admin Observatory (`/itsme`):** A stealth administration portal with brute-force rate limiting, scrypt password authentication, global platform metrics, paginated visitor tables, and complete visitor drilldown (page visit audit log + exact Java code submissions).
 - **WAL-Mode SQLite Persistence:** Zero-overhead relational database configured with `PRAGMA journal_mode = WAL;`, `foreign_keys = ON;`, and 5000ms busy timeout.
-- **Single-Container Deployment:** The React single-page app is built and served directly by the Express backend, packaged with OpenJDK 21 into a single, minimal Docker container.
+- **Single-Container Deployment:** The React single-page app is built and served directly by the Express backend, packaged with OpenJDK 25 into a single, minimal Docker container.
 
 ---
 
@@ -186,7 +186,7 @@ Before running DrillWithMe locally, ensure you have:
 
 - **Node.js**: `v22.0.0` or higher (verified with Node 22 LTS).
 - **npm**: `v10.0.0` or higher.
-- **Java Development Kit (JDK)**: **OpenJDK 21** (or OpenJDK 25) with both `javac` and `java` accessible in your system `PATH`.
+- **Java Development Kit (JDK)**: **OpenJDK 25** with both `javac` and `java` accessible in your system `PATH`.
 - *(Optional)* **Docker & Docker Compose**: For containerized deployment.
 
 Verify your local environment:
@@ -357,7 +357,7 @@ JavaDrill is designed to deploy automatically to **Google Cloud Run** using a fu
 ```mermaid
 flowchart TD
     subgraph CI["GitHub Actions CI/CD Pipeline"]
-        Test["Job 1: npm test & build (OpenJDK 21 + Node 22)"]
+        Test["Job 1: npm test & build (OpenJDK 25 + Node 22)"]
         WIF["Keyless OIDC Auth via GCP Workload Identity"]
         TFBootstrap["Bootstrap Remote State GCS Bucket"]
         TFPhase1["Phase 1: Targeted Apply (APIs & Artifact Registry)"]
@@ -969,7 +969,7 @@ npx vitest run server/tests/api.test.ts
 
 Every push and pull request to `main` executes the automated CI pipeline:
 1. Matrix checkout and dependency cache resolution.
-2. Setup of **Temurin OpenJDK 21** and **Node.js 22**.
+2. Setup of **Temurin OpenJDK 25** and **Node.js 22**.
 3. Verification of `javac`, `java`, `node`, and `npm` availability.
 4. Execution of the full Vitest suite.
 5. Production bundle compilation (`npm run build`).
