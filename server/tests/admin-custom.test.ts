@@ -859,4 +859,72 @@ public class Main {
     });
     expect(notFoundRes.status).toBe(404);
   });
+
+  it('12. Allows disabling 3s time limit bound up to 2m max wait while preserving 3s default', async () => {
+    const client = new TestClient();
+    await client.request('/api/problems');
+
+    const createRes = await client.request('/api/custom-problems', {
+      method: 'POST',
+      body: {
+        title: 'Long Execution Test',
+        test_cases_enabled: false,
+        time_limit_enabled: false,
+      },
+    });
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    expect(created.time_limit_enabled).toBe(false);
+
+    const slowCode = `
+public class Main {
+    public static void main(String[] args) throws Exception {
+        Thread.sleep(3250);
+        System.out.println("Completed after 3.25s");
+    }
+}
+`;
+
+    // With time_limit_enabled = true (3s bound), 3.25s sleep hits TIME_LIMIT_EXCEEDED
+    const boundedRun = await client.request(`/api/custom-problems/${created.id}/run`, {
+      method: 'POST',
+      body: {
+        code: slowCode,
+        test_cases_enabled: false,
+        time_limit_enabled: true,
+      },
+    });
+    expect(boundedRun.status).toBe(200);
+    const boundedData = await boundedRun.json();
+    expect(boundedData.verdict).toBe('TIME_LIMIT_EXCEEDED');
+    expect(boundedData.time_limit_enabled).toBe(true);
+
+    // With time_limit_enabled = false (2m max ceiling), 3.25s sleep completes cleanly
+    const extendedRun = await client.request(`/api/custom-problems/${created.id}/run`, {
+      method: 'POST',
+      body: {
+        code: slowCode,
+        test_cases_enabled: false,
+        time_limit_enabled: false,
+      },
+    });
+    expect(extendedRun.status).toBe(200);
+    const extendedData = await extendedRun.json();
+    expect(extendedData.verdict).toBe('EXECUTED');
+    expect(extendedData.time_limit_enabled).toBe(false);
+    expect(extendedData.stdout?.trim()).toBe('Completed after 3.25s');
+    expect(extendedData.runtime_ms).toBeGreaterThanOrEqual(3000);
+
+    // Verify persisted state and admin view
+    const detailRes = await client.request(`/api/custom-problems/${created.id}`);
+    const detail = await detailRes.json();
+    expect(detail.time_limit_enabled).toBe(false);
+    expect(detail.runs[0].time_limit_enabled).toBe(false);
+
+    const admin = await createAdminClient();
+    const adminDetailRes = await admin.request(`/api/admin/custom-problems/${created.id}`);
+    expect(adminDetailRes.status).toBe(200);
+    const adminDetail = await adminDetailRes.json();
+    expect(adminDetail.time_limit_enabled).toBe(false);
+  }, 20000);
 });

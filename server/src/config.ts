@@ -12,6 +12,7 @@ export interface AppConfig {
   ADMIN_PASSWORD_HASH: string;
   SESSION_SECRET: string;
   EXECUTION_TIMEOUT_MS: number;
+  MAX_EXECUTION_TIMEOUT_MS: number;
   COMPILE_TIMEOUT_MS: number;
   MAX_CONCURRENT_RUNS: number;
 }
@@ -26,6 +27,10 @@ export const SESSION_SECRET: string =
   (process.env.NODE_ENV === 'test' ? undefined : process.env.SESSION_SECRET) ||
   'drill-with-me-super-secret-key-change-in-prod';
 export const EXECUTION_TIMEOUT_MS: number = parseInt(process.env.EXECUTION_TIMEOUT_MS || '3000', 10);
+export const MAX_EXECUTION_TIMEOUT_MS: number = Math.min(
+  parseInt(process.env.MAX_EXECUTION_TIMEOUT_MS || '120000', 10),
+  120000
+);
 export const COMPILE_TIMEOUT_MS: number = parseInt(process.env.COMPILE_TIMEOUT_MS || '5000', 10);
 export const MAX_CONCURRENT_RUNS: number = parseInt(process.env.MAX_CONCURRENT_RUNS || '3', 10);
 
@@ -36,6 +41,7 @@ export const config: AppConfig = {
   ADMIN_PASSWORD_HASH,
   SESSION_SECRET,
   EXECUTION_TIMEOUT_MS,
+  MAX_EXECUTION_TIMEOUT_MS,
   COMPILE_TIMEOUT_MS,
   MAX_CONCURRENT_RUNS,
 };

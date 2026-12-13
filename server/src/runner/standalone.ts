@@ -11,6 +11,7 @@ import type { ExecutionOptions, ExecutionResult } from './types.js';
 
 const DEFAULT_COMPILE_TIMEOUT_MS = 5000;
 const DEFAULT_EXEC_TIMEOUT_MS = 3000;
+export const MAX_STANDALONE_TIMEOUT_MS = 120000; // 2 minutes hard ceiling
 const DEFAULT_MAX_OUTPUT_BYTES = 65536; // 64 KB
 
 export type StandaloneTestStatus =
@@ -52,6 +53,8 @@ export interface StandaloneExecutionOptions {
   timeoutMs?: number;
   compileTimeoutMs?: number;
   maxOutputBytes?: number;
+  disableTimeLimit?: boolean;
+  maxTotalTimeoutMs?: number;
 }
 
 export interface StandaloneExecutionResult {
@@ -363,15 +366,51 @@ export async function executeStandaloneJavaRaw(
         : testCases.slice(0, 10);
 
     const results: StandaloneTestCaseResult[] = [];
+    const maxAllowedTotalMs = Math.min(
+      options.maxTotalTimeoutMs ?? MAX_STANDALONE_TIMEOUT_MS,
+      MAX_STANDALONE_TIMEOUT_MS
+    );
+    const perCaseDefaultTimeoutMs = Math.min(timeoutMs, MAX_STANDALONE_TIMEOUT_MS);
+    const execLoopStartTime = performance.now();
 
     // 5. Run each test case
     for (const testCase of effectiveTestCases) {
+      const expectedStr =
+        testCase.expected_output !== undefined && testCase.expected_output !== null
+          ? String(testCase.expected_output)
+          : undefined;
+      const hasExpected = expectedStr !== undefined && expectedStr.trim() !== '';
+
+      const elapsedExecMs = performance.now() - execLoopStartTime;
+      const remainingTotalMs = options.disableTimeLimit
+        ? Math.max(0, maxAllowedTotalMs - elapsedExecMs)
+        : perCaseDefaultTimeoutMs;
+
+      if (options.disableTimeLimit && remainingTotalMs < 1) {
+        results.push({
+          stdin: testCase.stdin || '',
+          expectedOutput: expectedStr,
+          actualOutput: '',
+          passed: false,
+          status: 'TIME_LIMIT_EXCEEDED',
+          stdout: '',
+          stderr: '',
+          runtime_ms: 0,
+          errorMessage: `Time Limit Exceeded (${maxAllowedTotalMs}ms max wait limit exceeded)`,
+        });
+        break;
+      }
+
+      const caseTimeoutMs = options.disableTimeLimit
+        ? Math.max(1, Math.round(remainingTotalMs))
+        : perCaseDefaultTimeoutMs;
+
       const tcStartTime = performance.now();
       const execResult = await runSingleTestCase(
         className,
         tempDir,
         testCase.stdin || '',
-        timeoutMs,
+        caseTimeoutMs,
         maxOutputBytes
       );
       const tcRuntime = Math.round(performance.now() - tcStartTime);
@@ -380,16 +419,12 @@ export async function executeStandaloneJavaRaw(
       let passed = false;
       let errorMessage: string | undefined = undefined;
 
-      const expectedStr =
-        testCase.expected_output !== undefined && testCase.expected_output !== null
-          ? String(testCase.expected_output)
-          : undefined;
-      const hasExpected = expectedStr !== undefined && expectedStr.trim() !== '';
-
       if (execResult.timedOut) {
         status = 'TIME_LIMIT_EXCEEDED';
         passed = false;
-        errorMessage = `Time Limit Exceeded (${timeoutMs}ms exceeded)`;
+        errorMessage = options.disableTimeLimit
+          ? `Time Limit Exceeded (${maxAllowedTotalMs}ms max wait limit exceeded)`
+          : `Time Limit Exceeded (${caseTimeoutMs}ms exceeded)`;
       } else if (execResult.outputLimitExceeded) {
         status = 'OUTPUT_LIMIT_EXCEEDED';
         passed = false;
@@ -431,6 +466,10 @@ export async function executeStandaloneJavaRaw(
         runtime_ms: tcRuntime,
         errorMessage,
       });
+
+      if (options.disableTimeLimit && execResult.timedOut) {
+        break;
+      }
     }
 
     const totalRuntimeMs = Math.round(performance.now() - runStartTime);

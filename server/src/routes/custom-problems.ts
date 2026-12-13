@@ -4,6 +4,11 @@ import { v4 as uuidv4 } from 'uuid';
 import { getDb } from '../db/index.js';
 import type { CustomProblem, CustomProblemRun } from '../db/schema.js';
 import { executeStandaloneJava, type StandaloneTestCase } from '../runner/index.js';
+import {
+  EXECUTION_TIMEOUT_MS,
+  MAX_EXECUTION_TIMEOUT_MS,
+  COMPILE_TIMEOUT_MS,
+} from '../config.js';
 import '../types.js';
 
 export const customProblemsRouter = Router();
@@ -44,7 +49,7 @@ function computeStatementHash(statement?: string | null): string | null {
   return crypto.createHash('sha256').update(trimmed).digest('hex');
 }
 
-function parseTestCasesEnabled(value: unknown): boolean | null {
+function parseBooleanFlag(value: unknown): boolean | null {
   if (typeof value === 'boolean') return value;
   if (value === 1 || value === '1' || value === 'true') return true;
   if (value === 0 || value === '0' || value === 'false') return false;
@@ -56,12 +61,19 @@ function validatePayload(body: {
   code?: unknown;
   custom_test_cases?: unknown;
   test_cases_enabled?: unknown;
+  time_limit_enabled?: unknown;
 }): string | null {
   if (
     body.test_cases_enabled !== undefined &&
-    parseTestCasesEnabled(body.test_cases_enabled) === null
+    parseBooleanFlag(body.test_cases_enabled) === null
   ) {
     return 'test_cases_enabled must be a boolean';
+  }
+  if (
+    body.time_limit_enabled !== undefined &&
+    parseBooleanFlag(body.time_limit_enabled) === null
+  ) {
+    return 'time_limit_enabled must be a boolean';
   }
   if (
     typeof body.problem_statement === 'string' &&
@@ -138,13 +150,21 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
     return;
   }
 
-  const { title, problem_statement, code, custom_test_cases, test_cases_enabled } = req.body || {};
+  const {
+    title,
+    problem_statement,
+    code,
+    custom_test_cases,
+    test_cases_enabled,
+    time_limit_enabled,
+  } = req.body || {};
 
   const validationError = validatePayload({
     problem_statement,
     code,
     custom_test_cases,
     test_cases_enabled,
+    time_limit_enabled,
   });
   if (validationError) {
     res.status(400).json({ error: validationError });
@@ -152,7 +172,9 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
   }
 
   const testCasesEnabled =
-    test_cases_enabled !== undefined ? Boolean(parseTestCasesEnabled(test_cases_enabled)) : true;
+    test_cases_enabled !== undefined ? Boolean(parseBooleanFlag(test_cases_enabled)) : true;
+  const timeLimitEnabled =
+    time_limit_enabled !== undefined ? Boolean(parseBooleanFlag(time_limit_enabled)) : true;
 
   const id = uuidv4();
   const statementStr = typeof problem_statement === 'string' ? problem_statement : '';
@@ -171,8 +193,8 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
   const db = getDb();
   db.prepare(`
     INSERT INTO custom_problems (
-      id, visitor_id, title, problem_statement, statement_hash, code, custom_test_cases_json, test_cases_enabled, promoted_problem_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, datetime('now'), datetime('now'))
+      id, visitor_id, title, problem_statement, statement_hash, code, custom_test_cases_json, test_cases_enabled, time_limit_enabled, promoted_problem_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, datetime('now'), datetime('now'))
   `).run(
     id,
     visitorId,
@@ -181,10 +203,15 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
     statementHash,
     codeStr,
     testCasesJson,
-    testCasesEnabled ? 1 : 0
+    testCasesEnabled ? 1 : 0,
+    timeLimitEnabled ? 1 : 0
   );
 
-  res.status(201).json({ id, test_cases_enabled: testCasesEnabled });
+  res.status(201).json({
+    id,
+    test_cases_enabled: testCasesEnabled,
+    time_limit_enabled: timeLimitEnabled,
+  });
 });
 
 /**
@@ -209,6 +236,7 @@ customProblemsRouter.get('/', (req: Request, res: Response) => {
       cp.code,
       cp.custom_test_cases_json,
       cp.test_cases_enabled,
+      cp.time_limit_enabled,
       cp.promoted_problem_id,
       cp.created_at,
       cp.updated_at,
@@ -236,6 +264,7 @@ customProblemsRouter.get('/', (req: Request, res: Response) => {
       custom_test_cases: customTestCases,
       customTestCases,
       test_cases_enabled: p.test_cases_enabled !== 0,
+      time_limit_enabled: p.time_limit_enabled !== 0,
       promoted_problem_id: p.promoted_problem_id,
       is_promoted: p.promoted_problem_id !== null,
       created_at: p.created_at,
@@ -294,6 +323,7 @@ customProblemsRouter.get('/:id', (req: Request, res: Response) => {
       output_summary,
       error_output,
       test_cases_enabled,
+      time_limit_enabled,
       created_at
     FROM custom_problem_runs
     WHERE custom_problem_id = ?
@@ -311,6 +341,7 @@ customProblemsRouter.get('/:id', (req: Request, res: Response) => {
     custom_test_cases: customTestCases,
     customTestCases,
     test_cases_enabled: problem.test_cases_enabled !== 0,
+    time_limit_enabled: problem.time_limit_enabled !== 0,
     promoted_problem_id: problem.promoted_problem_id,
     is_promoted: problem.promoted_problem_id !== null,
     created_at: problem.created_at,
@@ -318,6 +349,7 @@ customProblemsRouter.get('/:id', (req: Request, res: Response) => {
     runs: runs.map((r) => ({
       ...r,
       test_cases_enabled: r.test_cases_enabled !== 0,
+      time_limit_enabled: r.time_limit_enabled !== 0,
     })),
   });
 });
@@ -348,13 +380,21 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
     return;
   }
 
-  const { title, problem_statement, code, custom_test_cases, test_cases_enabled } = req.body || {};
+  const {
+    title,
+    problem_statement,
+    code,
+    custom_test_cases,
+    test_cases_enabled,
+    time_limit_enabled,
+  } = req.body || {};
 
   const validationError = validatePayload({
     problem_statement,
     code,
     custom_test_cases,
     test_cases_enabled,
+    time_limit_enabled,
   });
   if (validationError) {
     res.status(400).json({ error: validationError });
@@ -368,9 +408,12 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
   const updatedTestCasesJson = Array.isArray(custom_test_cases)
     ? JSON.stringify(custom_test_cases)
     : problem.custom_test_cases_json;
-  const parsedEnabled = parseTestCasesEnabled(test_cases_enabled);
+  const parsedEnabled = parseBooleanFlag(test_cases_enabled);
   const updatedTestCasesEnabled =
     parsedEnabled !== null ? (parsedEnabled ? 1 : 0) : problem.test_cases_enabled;
+  const parsedTimeLimit = parseBooleanFlag(time_limit_enabled);
+  const updatedTimeLimitEnabled =
+    parsedTimeLimit !== null ? (parsedTimeLimit ? 1 : 0) : problem.time_limit_enabled;
 
   db.prepare(`
     UPDATE custom_problems SET
@@ -380,6 +423,7 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
       code = ?,
       custom_test_cases_json = ?,
       test_cases_enabled = ?,
+      time_limit_enabled = ?,
       updated_at = datetime('now')
     WHERE id = ?
   `).run(
@@ -389,6 +433,7 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
     updatedCode,
     updatedTestCasesJson,
     updatedTestCasesEnabled,
+    updatedTimeLimitEnabled,
     id
   );
 
@@ -430,7 +475,14 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     return;
   }
 
-  const { title, problem_statement, code, custom_test_cases, test_cases_enabled } = req.body || {};
+  const {
+    title,
+    problem_statement,
+    code,
+    custom_test_cases,
+    test_cases_enabled,
+    time_limit_enabled,
+  } = req.body || {};
 
   // Validate any provided fields
   const validationError = validatePayload({
@@ -438,6 +490,7 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     code,
     custom_test_cases,
     test_cases_enabled,
+    time_limit_enabled,
   });
   if (validationError) {
     res.status(400).json({ error: validationError });
@@ -450,7 +503,8 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     problem_statement !== undefined ||
     code !== undefined ||
     custom_test_cases !== undefined ||
-    test_cases_enabled !== undefined;
+    test_cases_enabled !== undefined ||
+    time_limit_enabled !== undefined;
 
   let currentTitle = problem.title;
   let currentStatement = problem.problem_statement;
@@ -458,6 +512,7 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
   let currentCode = problem.code;
   let currentTestCasesJson = problem.custom_test_cases_json;
   let currentTestCasesEnabled = problem.test_cases_enabled !== 0;
+  let currentTimeLimitEnabled = problem.time_limit_enabled !== 0;
 
   if (hasUpdates) {
     currentTitle = typeof title === 'string' ? title.trim() : problem.title;
@@ -467,9 +522,13 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     currentTestCasesJson = Array.isArray(custom_test_cases)
       ? JSON.stringify(custom_test_cases)
       : problem.custom_test_cases_json;
-    const parsedEnabled = parseTestCasesEnabled(test_cases_enabled);
+    const parsedEnabled = parseBooleanFlag(test_cases_enabled);
     if (parsedEnabled !== null) {
       currentTestCasesEnabled = parsedEnabled;
+    }
+    const parsedTimeLimit = parseBooleanFlag(time_limit_enabled);
+    if (parsedTimeLimit !== null) {
+      currentTimeLimitEnabled = parsedTimeLimit;
     }
 
     db.prepare(`
@@ -480,6 +539,7 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
         code = ?,
         custom_test_cases_json = ?,
         test_cases_enabled = ?,
+        time_limit_enabled = ?,
         updated_at = datetime('now')
       WHERE id = ?
     `).run(
@@ -489,6 +549,7 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
       currentCode,
       currentTestCasesJson,
       currentTestCasesEnabled ? 1 : 0,
+      currentTimeLimitEnabled ? 1 : 0,
       id
     );
   }
@@ -518,7 +579,17 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
   try {
     const execResult = await executeStandaloneJava(
       currentCode,
-      currentTestCasesEnabled ? testCasesToRun : []
+      currentTestCasesEnabled ? testCasesToRun : [],
+      currentTimeLimitEnabled
+        ? {
+            timeoutMs: EXECUTION_TIMEOUT_MS,
+            compileTimeoutMs: COMPILE_TIMEOUT_MS,
+          }
+        : {
+            disableTimeLimit: true,
+            maxTotalTimeoutMs: MAX_EXECUTION_TIMEOUT_MS,
+            compileTimeoutMs: COMPILE_TIMEOUT_MS,
+          }
     );
 
     const rawStdout = execResult.stdout ?? execResult.results[0]?.stdout ?? '';
@@ -546,8 +617,9 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
         output_summary,
         error_output,
         test_cases_enabled,
+        time_limit_enabled,
         created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     `);
 
     insertRun.run(
@@ -560,12 +632,14 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
       execResult.runtime_ms,
       outputSummary,
       execResult.errorOutput || null,
-      currentTestCasesEnabled ? 1 : 0
+      currentTestCasesEnabled ? 1 : 0,
+      currentTimeLimitEnabled ? 1 : 0
     );
 
     res.json({
       verdict: execResult.verdict,
       test_cases_enabled: currentTestCasesEnabled,
+      time_limit_enabled: currentTimeLimitEnabled,
       passedCount: currentTestCasesEnabled ? execResult.passedCount : undefined,
       passed_count: currentTestCasesEnabled ? execResult.passedCount : undefined,
       totalCount: currentTestCasesEnabled ? execResult.totalCount : undefined,

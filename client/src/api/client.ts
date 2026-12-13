@@ -78,6 +78,7 @@ export interface ExecutionResult {
   submission_id?: number;
   isSolved?: boolean;
   test_cases_enabled?: boolean;
+  time_limit_enabled?: boolean;
 }
 
 export interface Submission {
@@ -172,6 +173,7 @@ export interface CustomProblemItem {
   custom_test_cases?: CustomTestCase[];
   customTestCases?: CustomTestCase[];
   test_cases_enabled?: boolean;
+  time_limit_enabled?: boolean;
   promoted_problem_id: number | null;
   promoted_slug?: string | null;
   is_promoted?: boolean;
@@ -203,6 +205,7 @@ export interface CustomProblemRunItem {
   output_summary?: string | null;
   error_output?: string | null;
   test_cases_enabled?: boolean;
+  time_limit_enabled?: boolean;
   created_at: string;
 }
 
@@ -320,11 +323,15 @@ export const api = {
     code?: string;
     custom_test_cases?: CustomTestCase[];
     test_cases_enabled?: boolean;
-  }): Promise<{ id: string; test_cases_enabled?: boolean }> {
-    return request<{ id: string; test_cases_enabled?: boolean }>('/custom-problems', {
-      method: 'POST',
-      body: JSON.stringify(data || {}),
-    });
+    time_limit_enabled?: boolean;
+  }): Promise<{ id: string; test_cases_enabled?: boolean; time_limit_enabled?: boolean }> {
+    return request<{ id: string; test_cases_enabled?: boolean; time_limit_enabled?: boolean }>(
+      '/custom-problems',
+      {
+        method: 'POST',
+        body: JSON.stringify(data || {}),
+      }
+    );
   },
 
   async getMyCustomProblems(): Promise<CustomProblemItem[]> {
@@ -353,6 +360,7 @@ export const api = {
       code?: string;
       custom_test_cases?: CustomTestCase[];
       test_cases_enabled?: boolean;
+      time_limit_enabled?: boolean;
     }
   ): Promise<{ success: boolean }> {
     return request<{ success: boolean }>(`/custom-problems/${id}`, {
@@ -369,6 +377,7 @@ export const api = {
       title?: string;
       problem_statement?: string;
       test_cases_enabled?: boolean;
+      time_limit_enabled?: boolean;
     }
   ): Promise<ExecutionResult> {
     return request<ExecutionResult>(`/custom-problems/${id}/run`, {

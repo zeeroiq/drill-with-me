@@ -5,6 +5,7 @@ import {
   executeStandaloneJavaRaw,
   dryRunProblem,
   extractClassName,
+  MAX_STANDALONE_TIMEOUT_MS,
 } from '../src/runner/standalone.js';
 import { runMigrations, type Problem } from '../src/db/schema.js';
 
@@ -341,6 +342,29 @@ public class Solution {
     expect(result.totalCount).toBe(1);
     expect(result.results[0].passed).toBe(true);
   });
+
+  // 12. Disabled time limit caps at max wait (2 minutes default, bounded across multiple test cases)
+  it('enforces max wait cap across multiple cases when disableTimeLimit is enabled', async () => {
+    expect(MAX_STANDALONE_TIMEOUT_MS).toBe(120000);
+
+    const infiniteLoopCode = `
+public class LoopForever {
+    public static void main(String[] args) {
+        while (true) {}
+    }
+}
+`;
+    const result = await executeStandaloneJava(
+      infiniteLoopCode,
+      [{ stdin: 'a' }, { stdin: 'b' }, { stdin: 'c' }],
+      { disableTimeLimit: true, maxTotalTimeoutMs: 1000 }
+    );
+
+    expect(result.verdict).toBe('TIME_LIMIT_EXCEEDED');
+    expect(result.results).toHaveLength(1);
+    expect(result.results[0].status).toBe('TIME_LIMIT_EXCEEDED');
+    expect(result.errorOutput).toContain('1000ms max wait limit exceeded');
+  }, 15000);
 });
 
 describe('Database Schema & Migrations for Custom Problems', () => {
@@ -368,6 +392,7 @@ describe('Database Schema & Migrations for Custom Problems', () => {
     expect(cpColNames).toContain('code');
     expect(cpColNames).toContain('custom_test_cases_json');
     expect(cpColNames).toContain('test_cases_enabled');
+    expect(cpColNames).toContain('time_limit_enabled');
     expect(cpColNames).toContain('promoted_problem_id');
     expect(cpColNames).toContain('created_at');
     expect(cpColNames).toContain('updated_at');
@@ -386,6 +411,7 @@ describe('Database Schema & Migrations for Custom Problems', () => {
     expect(runColNames).toContain('output_summary');
     expect(runColNames).toContain('error_output');
     expect(runColNames).toContain('test_cases_enabled');
+    expect(runColNames).toContain('time_limit_enabled');
     expect(runColNames).toContain('created_at');
 
     // Verify indexes exist

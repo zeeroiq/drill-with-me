@@ -228,6 +228,11 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
                     Direct Run (No Test Cases)
                   </span>
                 )}
+                {detail?.time_limit_enabled === false && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                    Time Limit: 2m Max
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-3 text-xs text-slate-400 mt-0.5">
                 <span className="flex items-center gap-1">

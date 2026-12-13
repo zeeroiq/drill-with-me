@@ -163,7 +163,7 @@ jobs:
           echo "IMAGE_LATEST=${IMAGE_BASE}:latest" >> $GITHUB_ENV
 
       - name: Build and Push Production Container Image
-        uses: docker/build-push-action@v5
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: ${{ github.event.inputs.dry_run != 'true' }}
