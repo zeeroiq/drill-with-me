@@ -27,6 +27,7 @@ import {
   History,
   FileText,
   Trash2,
+  Lock,
 } from 'lucide-react';
 
 interface CustomProblemDetailModalProps {
@@ -34,6 +35,7 @@ interface CustomProblemDetailModalProps {
   onClose: () => void;
   onPromote: (initialData: ProblemEditorInitialData) => void;
   onDeleted?: () => void;
+  onUpdated?: () => void;
 }
 
 export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> = ({
@@ -41,6 +43,7 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
   onClose,
   onPromote,
   onDeleted,
+  onUpdated,
 }) => {
   const [loading, setLoading] = useState<boolean>(true);
   const [detail, setDetail] = useState<CustomProblemDetail | null>(null);
@@ -49,6 +52,7 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
   const [copiedId, setCopiedId] = useState<boolean>(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [togglingTimeLimit, setTogglingTimeLimit] = useState<boolean>(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -131,6 +135,33 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
     };
 
     onPromote(initialData);
+  };
+
+  const handleToggleTimeLimit = async () => {
+    if (!detail || togglingTimeLimit) return;
+    const nextEnabled = detail.time_limit_enabled === false ? true : false;
+    try {
+      setTogglingTimeLimit(true);
+      const res = await api.updateAdminCustomProblem(detail.id, {
+        time_limit_enabled: nextEnabled,
+      });
+      setDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              time_limit_enabled: res.time_limit_enabled,
+              extended_timeout_allowed: res.extended_timeout_allowed,
+              time_limit_locked_by_admin: res.time_limit_locked_by_admin,
+            }
+          : prev
+      );
+      onUpdated?.();
+    } catch (err) {
+      console.error('Failed to toggle custom problem timeout:', err);
+      alert('Failed to update timeout setting.');
+    } finally {
+      setTogglingTimeLimit(false);
+    }
   };
 
   const handleDeleteConfirm = async () => {
@@ -228,10 +259,41 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
                     Direct Run (No Test Cases)
                   </span>
                 )}
-                {detail?.time_limit_enabled === false && (
-                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30">
-                    Time Limit: 2m Max
-                  </span>
+                {detail && (
+                  <button
+                    type="button"
+                    onClick={handleToggleTimeLimit}
+                    disabled={togglingTimeLimit || detail.extended_timeout_allowed === false}
+                    className={`px-2 py-0.5 rounded text-[10px] font-semibold border transition-colors flex items-center gap-1 ${
+                      detail.extended_timeout_allowed === false
+                        ? 'bg-rose-500/10 text-rose-300 border-rose-500/30 cursor-not-allowed'
+                        : detail.time_limit_enabled === false
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                    }`}
+                    title={
+                      detail.extended_timeout_allowed === false
+                        ? 'Extended 3m timeout is disabled globally by Admin / Backend Config (3s bound enforced)'
+                        : detail.time_limit_enabled === false
+                        ? 'Extended 3m max timeout active — click to enforce & lock 3s bound for this session'
+                        : 'Strict 3s bound active (Admin locked) — click to allow 3m max timeout'
+                    }
+                  >
+                    {detail.extended_timeout_allowed === false || detail.time_limit_locked_by_admin ? (
+                      <Lock className="h-3 w-3" />
+                    ) : (
+                      <Clock className="h-3 w-3" />
+                    )}
+                    <span>
+                      {detail.extended_timeout_allowed === false
+                        ? 'Global OFF: 3s Bound'
+                        : detail.time_limit_enabled === false
+                        ? 'Timeout: 3m Max'
+                        : detail.time_limit_locked_by_admin
+                        ? 'Admin Locked: 3s'
+                        : 'Timeout: 3s Bound'}
+                    </span>
+                  </button>
                 )}
               </div>
               <div className="flex items-center gap-3 text-xs text-slate-400 mt-0.5">

@@ -28,6 +28,7 @@ export interface Problem {
   test_harness_code: string;
   created_at: string;
   is_published: number;
+  time_limit_enabled: number;
   updated_at: string | null;
 }
 
@@ -87,6 +88,7 @@ export interface CustomProblem {
   custom_test_cases_json: string;
   test_cases_enabled: number;
   time_limit_enabled: number;
+  time_limit_locked_by_admin: number;
   promoted_problem_id: number | null;
   created_at: string;
   updated_at: string;
@@ -169,7 +171,8 @@ export function runMigrations(db: DatabaseInstance): void {
       code TEXT NOT NULL DEFAULT '',
       custom_test_cases_json TEXT NOT NULL DEFAULT '[]',
       test_cases_enabled INTEGER NOT NULL DEFAULT 1,
-      time_limit_enabled INTEGER NOT NULL DEFAULT 1,
+      time_limit_enabled INTEGER NOT NULL DEFAULT 0,
+      time_limit_locked_by_admin INTEGER NOT NULL DEFAULT 0,
       promoted_problem_id INTEGER REFERENCES problems(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
@@ -191,6 +194,12 @@ export function runMigrations(db: DatabaseInstance): void {
       created_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_page_visits_visitor ON page_visits(visitor_id);
     CREATE INDEX IF NOT EXISTS idx_submissions_visitor ON submissions(visitor_id);
     CREATE INDEX IF NOT EXISTS idx_submissions_problem ON submissions(problem_id);
@@ -209,6 +218,9 @@ export function runMigrations(db: DatabaseInstance): void {
   if (!columnNames.has('is_published')) {
     db.exec(`ALTER TABLE problems ADD COLUMN is_published INTEGER NOT NULL DEFAULT 1;`);
   }
+  if (!columnNames.has('time_limit_enabled')) {
+    db.exec(`ALTER TABLE problems ADD COLUMN time_limit_enabled INTEGER NOT NULL DEFAULT 1;`);
+  }
   if (!columnNames.has('updated_at')) {
     db.exec(`ALTER TABLE problems ADD COLUMN updated_at TEXT;`);
   }
@@ -220,8 +232,16 @@ export function runMigrations(db: DatabaseInstance): void {
     db.exec(`ALTER TABLE custom_problems ADD COLUMN test_cases_enabled INTEGER NOT NULL DEFAULT 1;`);
   }
   if (!customProblemColNames.has('time_limit_enabled')) {
-    db.exec(`ALTER TABLE custom_problems ADD COLUMN time_limit_enabled INTEGER NOT NULL DEFAULT 1;`);
+    db.exec(`ALTER TABLE custom_problems ADD COLUMN time_limit_enabled INTEGER NOT NULL DEFAULT 0;`);
   }
+  if (!customProblemColNames.has('time_limit_locked_by_admin')) {
+    db.exec(`ALTER TABLE custom_problems ADD COLUMN time_limit_locked_by_admin INTEGER NOT NULL DEFAULT 0;`);
+  }
+
+  db.prepare(`
+    INSERT OR IGNORE INTO app_settings (key, value, updated_at)
+    VALUES ('extended_timeout_enabled', '1', datetime('now'))
+  `).run();
 
   const customRunColumns = db.prepare(`PRAGMA table_info(custom_problem_runs)`).all() as Array<{ name: string }>;
   const customRunColNames = new Set(customRunColumns.map((col) => col.name));

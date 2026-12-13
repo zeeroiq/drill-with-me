@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { executeJava, executeJavaRaw } from '../src/runner/executor.js';
+import { executeJava, executeJavaRaw, MAX_EXEC_TIMEOUT_MS } from '../src/runner/executor.js';
 import { checkJavaSecurity, stripComments } from '../src/runner/security.js';
 import { ExecutionQueue } from '../src/runner/queue.js';
 
@@ -294,4 +294,32 @@ public class Solution {
     expect(results.every(Boolean)).toBe(true);
     expect(maxSeenConcurrent).toBeLessThanOrEqual(2);
   });
+
+  it('supports extended execution limit via disableTimeLimit capped at 3 minutes', async () => {
+    expect(MAX_EXEC_TIMEOUT_MS).toBe(180000);
+
+    const slowPassingSolution = `
+public class Solution {
+    public int add(int a, int b) {
+        try {
+            Thread.sleep(1600);
+        } catch (InterruptedException ignored) {}
+        return a + b;
+    }
+}
+`;
+    // Bounded at 1s should TLE
+    const boundedResult = await executeJava(slowPassingSolution, SAMPLE_HARNESS, {
+      timeoutMs: 1000,
+    });
+    expect(boundedResult.verdict).toBe('TIME_LIMIT_EXCEEDED');
+
+    // Extended timeout allows completion up to maxTotalTimeoutMs
+    const extendedResult = await executeJava(slowPassingSolution, SAMPLE_HARNESS, {
+      disableTimeLimit: true,
+      maxTotalTimeoutMs: 5000,
+    });
+    expect(extendedResult.verdict).toBe('ACCEPTED');
+    expect(extendedResult.runtime_ms).toBeGreaterThanOrEqual(1500);
+  }, 15000);
 });

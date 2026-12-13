@@ -14,7 +14,7 @@ import { defaultExecutionQueue, ExecutionQueue } from './queue.js';
 
 const DEFAULT_COMPILE_TIMEOUT_MS = 20000;
 const DEFAULT_EXEC_TIMEOUT_MS = 3000;
-const MAX_EXEC_TIMEOUT_MS = 120000; // 2 minutes hard ceiling
+export const MAX_EXEC_TIMEOUT_MS = 180000; // 3 minutes hard ceiling
 const DEFAULT_MAX_OUTPUT_BYTES = 65536; // 64 KB
 
 const TEST_RESULT_REGEX =
@@ -127,10 +127,16 @@ export async function executeJavaRaw(
 ): Promise<ExecutionResult> {
   const compileTimeoutMs =
     options.compileTimeoutMs || DEFAULT_COMPILE_TIMEOUT_MS;
-  const timeoutMs = Math.min(
-    options.timeoutMs || DEFAULT_EXEC_TIMEOUT_MS,
+  const maxAllowedWaitMs = Math.min(
+    options.maxTotalTimeoutMs ?? MAX_EXEC_TIMEOUT_MS,
     MAX_EXEC_TIMEOUT_MS
   );
+  const timeoutMs = options.disableTimeLimit
+    ? Math.max(1, maxAllowedWaitMs)
+    : Math.min(
+        options.timeoutMs || DEFAULT_EXEC_TIMEOUT_MS,
+        MAX_EXEC_TIMEOUT_MS
+      );
   const maxOutputBytes = options.maxOutputBytes || DEFAULT_MAX_OUTPUT_BYTES;
 
   // Step 1: Pre-compile static security check
@@ -336,7 +342,9 @@ export async function executeJavaRaw(
         totalCount: 0,
         runtime_ms,
         results: [],
-        errorOutput: `Time Limit Exceeded (${timeoutMs}ms exceeded)`,
+        errorOutput: options.disableTimeLimit
+          ? `Time Limit Exceeded (${timeoutMs}ms max wait limit exceeded)`
+          : `Time Limit Exceeded (${timeoutMs}ms exceeded)`,
       };
     }
 

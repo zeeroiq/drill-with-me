@@ -13,11 +13,29 @@ export type Verdict =
   | 'SECURITY_VIOLATION'
   | 'OUTPUT_LIMIT_EXCEEDED';
 
+export interface RuntimeConfig {
+  extended_timeout_enabled: boolean;
+  locked_by_env: boolean;
+  default_timeout_ms: number;
+  max_timeout_ms: number;
+}
+
+export interface AdminSettings {
+  enabled: boolean;
+  dbEnabled: boolean;
+  lockedByEnv: boolean;
+  defaultTimeoutMs: number;
+  maxTimeoutMs: number;
+  extended_timeout_enabled: boolean;
+}
+
 export interface ProblemListItem {
   id: number;
   slug: string;
   title: string;
   difficulty: Difficulty;
+  time_limit_enabled?: boolean;
+  extended_timeout_allowed?: boolean;
   solvedStatus?: 'SOLVED' | 'ATTEMPTED' | 'UNSOLVED';
   isSolved?: boolean;
   isAttempted?: boolean;
@@ -30,6 +48,8 @@ export interface ProblemDetail {
   difficulty: Difficulty;
   description_md: string;
   starter_code: string;
+  time_limit_enabled?: boolean;
+  extended_timeout_allowed?: boolean;
   sample_cases?: {
     id: number;
     input_display: string;
@@ -79,6 +99,8 @@ export interface ExecutionResult {
   isSolved?: boolean;
   test_cases_enabled?: boolean;
   time_limit_enabled?: boolean;
+  extended_timeout_allowed?: boolean;
+  time_limit_locked_by_admin?: boolean;
 }
 
 export interface Submission {
@@ -174,6 +196,8 @@ export interface CustomProblemItem {
   customTestCases?: CustomTestCase[];
   test_cases_enabled?: boolean;
   time_limit_enabled?: boolean;
+  extended_timeout_allowed?: boolean;
+  time_limit_locked_by_admin?: boolean;
   promoted_problem_id: number | null;
   promoted_slug?: string | null;
   is_promoted?: boolean;
@@ -216,6 +240,9 @@ export interface AdminProblemItem {
   difficulty: Difficulty;
   is_published: number;
   isPublished?: boolean;
+  time_limit_enabled?: boolean;
+  effective_time_limit_enabled?: boolean;
+  extended_timeout_allowed?: boolean;
   created_at: string;
   updated_at: string | null;
   testCasesCount: number;
@@ -281,6 +308,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  // Public Runtime Config
+  async getRuntimeConfig(): Promise<RuntimeConfig> {
+    return request<RuntimeConfig>('/runtime-config');
+  },
+
   // Public Problems
   async getProblems(): Promise<ProblemListItem[]> {
     const data = await request<ProblemListItem[] | { problems: ProblemListItem[] }>('/problems');
@@ -324,8 +356,20 @@ export const api = {
     custom_test_cases?: CustomTestCase[];
     test_cases_enabled?: boolean;
     time_limit_enabled?: boolean;
-  }): Promise<{ id: string; test_cases_enabled?: boolean; time_limit_enabled?: boolean }> {
-    return request<{ id: string; test_cases_enabled?: boolean; time_limit_enabled?: boolean }>(
+  }): Promise<{
+    id: string;
+    test_cases_enabled?: boolean;
+    time_limit_enabled?: boolean;
+    extended_timeout_allowed?: boolean;
+    time_limit_locked_by_admin?: boolean;
+  }> {
+    return request<{
+      id: string;
+      test_cases_enabled?: boolean;
+      time_limit_enabled?: boolean;
+      extended_timeout_allowed?: boolean;
+      time_limit_locked_by_admin?: boolean;
+    }>(
       '/custom-problems',
       {
         method: 'POST',
@@ -413,6 +457,19 @@ export const api = {
     return request<AdminOverview>('/admin/overview');
   },
 
+  async getAdminSettings(): Promise<AdminSettings> {
+    return request<AdminSettings>('/admin/settings');
+  },
+
+  async updateAdminSettings(data: {
+    extended_timeout_enabled: boolean;
+  }): Promise<AdminSettings & { success: boolean }> {
+    return request<AdminSettings & { success: boolean }>('/admin/settings', {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
+  },
+
   async getAdminVisitors(): Promise<Visitor[]> {
     const data = await request<Visitor[] | { visitors: Visitor[] }>('/admin/visitors');
     if (Array.isArray(data)) return data;
@@ -469,10 +526,11 @@ export const api = {
     starter_code: string;
     test_harness_code: string;
     is_published?: number;
+    time_limit_enabled?: boolean;
     test_cases: AdminTestCase[];
     source_custom_problem_id?: string;
-  }): Promise<{ success: boolean; id: number; slug: string }> {
-    return request<{ success: boolean; id: number; slug: string }>('/admin/problems', {
+  }): Promise<{ success: boolean; id: number; slug: string; time_limit_enabled?: boolean }> {
+    return request<{ success: boolean; id: number; slug: string; time_limit_enabled?: boolean }>('/admin/problems', {
       method: 'POST',
       body: JSON.stringify(data),
     });
@@ -488,6 +546,7 @@ export const api = {
       starter_code?: string;
       test_harness_code?: string;
       is_published?: number;
+      time_limit_enabled?: boolean;
       test_cases?: AdminTestCase[];
     }
   ): Promise<{ success: boolean }> {
@@ -507,6 +566,7 @@ export const api = {
     test_harness_code: string;
     solution_code: string;
     test_cases: { input_payload?: string; input_display?: string; expected_output: string }[];
+    time_limit_enabled?: boolean;
   }): Promise<ExecutionResult> {
     return request<ExecutionResult>('/admin/problems/dry-run', {
       method: 'POST',
@@ -533,6 +593,22 @@ export const api = {
 
   async getAdminCustomProblem(id: string): Promise<CustomProblemDetail> {
     return request<CustomProblemDetail>(`/admin/custom-problems/${id}`);
+  },
+
+  async updateAdminCustomProblem(
+    id: string,
+    data: { time_limit_enabled: boolean }
+  ): Promise<{
+    success: boolean;
+    id: string;
+    time_limit_enabled: boolean;
+    extended_timeout_allowed?: boolean;
+    time_limit_locked_by_admin?: boolean;
+  }> {
+    return request(`/admin/custom-problems/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
   },
 
   async deleteAdminCustomProblem(id: string): Promise<{

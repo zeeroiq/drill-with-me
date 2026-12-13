@@ -36,6 +36,7 @@ import {
   Layers,
   PanelLeftClose,
   PanelLeftOpen,
+  Lock,
 } from 'lucide-react';
 
 const DEFAULT_STARTER_CODE = `import java.util.*;
@@ -87,8 +88,9 @@ function parseTestCasesQueryParam(searchParams: URLSearchParams): boolean | null
 
 function parseTimeLimitQueryParam(searchParams: URLSearchParams): boolean {
   const tlParam = searchParams.get('timeLimit')?.toLowerCase();
+  if (tlParam === 'enabled' || tlParam === 'true' || tlParam === '1') return true;
   if (tlParam === 'disabled' || tlParam === 'false' || tlParam === '0') return false;
-  return true;
+  return false;
 }
 
 export const CustomProblemWorkspacePage: React.FC = () => {
@@ -110,8 +112,12 @@ export const CustomProblemWorkspacePage: React.FC = () => {
   const [code, setCode] = useState<string>(DEFAULT_STARTER_CODE);
   const [testCases, setTestCases] = useState<CustomTestCase[]>([DEFAULT_TEST_CASE]);
   const [testCasesEnabled, setTestCasesEnabled] = useState<boolean>(true);
-  const [timeLimitEnabled, setTimeLimitEnabled] = useState<boolean>(true);
+  const [timeLimitEnabled, setTimeLimitEnabled] = useState<boolean>(false);
+  const [extendedTimeoutAllowed, setExtendedTimeoutAllowed] = useState<boolean>(true);
+  const [timeLimitLockedByAdmin, setTimeLimitLockedByAdmin] = useState<boolean>(false);
   const [testCaseError, setTestCaseError] = useState<string | null>(null);
+  const isTimeoutLocked = !extendedTimeoutAllowed || timeLimitLockedByAdmin;
+  const effectiveTimeLimitEnabled = isTimeoutLocked ? true : timeLimitEnabled;
 
   // Left pane state
   const [statementTab, setStatementTab] = useState<'edit' | 'preview'>('edit');
@@ -165,7 +171,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
 
   // Launch a new custom problem session with the user's chosen modes
   const launchNewSession = useCallback(
-    async (withTestCases: boolean, withTimeLimit = true) => {
+    async (withTestCases: boolean, withTimeLimit = false) => {
       try {
         setIsLaunching(true);
         setInitError(null);
@@ -188,7 +194,9 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         setCode(starterCode);
         setTestCases(starterCases);
         setTestCasesEnabled(withTestCases);
-        setTimeLimitEnabled(withTimeLimit);
+        setExtendedTimeoutAllowed(created.extended_timeout_allowed ?? true);
+        setTimeLimitLockedByAdmin(created.time_limit_locked_by_admin ?? false);
+        setTimeLimitEnabled(created.time_limit_enabled ?? withTimeLimit);
         setBottomTab(withTestCases ? 'testcases' : 'results');
         setExecutionResult(null);
         setTestCaseError(null);
@@ -226,6 +234,11 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         setInitError(null);
         isInitialLoadRef.current = true;
 
+        const runtimeCfg = await api.getRuntimeConfig().catch(() => null);
+        if (!isMounted) return;
+        const globalExtendedAllowed = runtimeCfg?.extended_timeout_enabled ?? true;
+        setExtendedTimeoutAllowed(globalExtendedAllowed);
+
         if (routeId) {
           autoLaunchKeyRef.current = null;
           setLoading(true);
@@ -233,7 +246,11 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           if (!isMounted) return;
 
           const enabled = problem.test_cases_enabled ?? true;
-          const timeLimitOpt = problem.time_limit_enabled ?? true;
+          const allowed = problem.extended_timeout_allowed ?? globalExtendedAllowed;
+          const lockedByAdmin = Boolean(problem.time_limit_locked_by_admin);
+          const timeLimitOpt = !allowed || lockedByAdmin
+            ? true
+            : (problem.time_limit_enabled ?? false);
           const rawCases =
             problem.custom_test_cases && problem.custom_test_cases.length > 0
               ? problem.custom_test_cases
@@ -246,6 +263,8 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           setTitle(problem.title || 'Untitled Custom Problem');
           setProblemStatement(problem.problem_statement || '');
           setTestCasesEnabled(enabled);
+          setExtendedTimeoutAllowed(allowed);
+          setTimeLimitLockedByAdmin(lockedByAdmin);
           setTimeLimitEnabled(timeLimitOpt);
           setCode(problem.code || (enabled ? DEFAULT_STARTER_CODE : DEFAULT_DIRECT_STARTER_CODE));
           setTestCases(normalizedCases);
@@ -265,7 +284,10 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             }
             autoLaunchKeyRef.current = launchKey;
             setLoading(true);
-            await launchNewSession(optedTestCases, parseTimeLimitQueryParam(searchParams));
+            const requestedTimeLimit = globalExtendedAllowed
+              ? parseTimeLimitQueryParam(searchParams)
+              : true;
+            await launchNewSession(optedTestCases, requestedTimeLimit);
             if (isMounted) {
               loadRecentProblems();
             }
@@ -325,7 +347,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           code,
           custom_test_cases: testCases,
           test_cases_enabled: testCasesEnabled,
-          time_limit_enabled: timeLimitEnabled,
+          ...(isTimeoutLocked ? {} : { time_limit_enabled: timeLimitEnabled }),
         });
         setSaveStatus('saved');
         // Refresh recent problem title in list
@@ -341,7 +363,17 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         clearTimeout(saveTimeoutRef.current);
       }
     };
-  }, [title, problemStatement, code, testCases, testCasesEnabled, timeLimitEnabled, problemId, loadRecentProblems]);
+  }, [
+    title,
+    problemStatement,
+    code,
+    testCases,
+    testCasesEnabled,
+    timeLimitEnabled,
+    isTimeoutLocked,
+    problemId,
+    loadRecentProblems,
+  ]);
 
   // Navigate to launcher to create a new problem with chosen mode
   const handleCreateNew = () => {
@@ -449,8 +481,18 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         title,
         problem_statement: problemStatement,
         test_cases_enabled: testCasesEnabled,
-        time_limit_enabled: timeLimitEnabled,
+        time_limit_enabled: effectiveTimeLimitEnabled,
       });
+
+      if (res.extended_timeout_allowed !== undefined) {
+        setExtendedTimeoutAllowed(res.extended_timeout_allowed);
+      }
+      if (res.time_limit_locked_by_admin !== undefined) {
+        setTimeLimitLockedByAdmin(res.time_limit_locked_by_admin);
+      }
+      if (res.time_limit_enabled !== undefined) {
+        setTimeLimitEnabled(res.time_limit_enabled);
+      }
 
       setExecutionResult(res);
       setSaveStatus('saved');
@@ -649,6 +691,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
     return (
       <CustomSandboxLauncher
         recentProblems={recentProblems}
+        extendedTimeoutAllowed={extendedTimeoutAllowed}
         onLaunchMode={launchNewSession}
         onSelectRecent={(id) => navigate(`/custom/${id}`)}
       />
@@ -830,31 +873,50 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             </span>
           </button>
 
-          {/* Time Limit Option Toggle (3s bound vs 2m max safety wait) */}
+          {/* Time Limit Option Toggle (3s bound vs 3m max default wait; locked if disabled by Admin) */}
           <button
             type="button"
             role="switch"
-            aria-checked={timeLimitEnabled}
-            onClick={() => setTimeLimitEnabled((prev) => !prev)}
+            aria-checked={effectiveTimeLimitEnabled}
+            disabled={isTimeoutLocked}
+            onClick={() => {
+              if (!isTimeoutLocked) {
+                setTimeLimitEnabled((prev) => !prev);
+              }
+            }}
             className={`px-2 sm:px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 flex-shrink-0 ${
-              timeLimitEnabled
+              isTimeoutLocked
+                ? 'bg-slate-900 text-slate-400 border-slate-800 cursor-not-allowed opacity-90'
+                : effectiveTimeLimitEnabled
                 ? 'bg-slate-800/80 text-slate-300 border-slate-700/80 hover:bg-slate-800 hover:text-white'
                 : 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/20'
             }`}
             title={
-              timeLimitEnabled
-                ? 'Time limit bound active (3s per case) — click to disable (2m max server wait)'
-                : 'Time limit bound disabled (2m max wait before Time Limit Exceeded) — click to restore 3s bound'
+              !extendedTimeoutAllowed
+                ? 'Extended 3m timeout is disabled globally by Admin (3s bound enforced)'
+                : timeLimitLockedByAdmin
+                ? 'Timeout locked to 3s bound by Admin for this session'
+                : effectiveTimeLimitEnabled
+                ? 'Strict 3s bound active — click to switch to 3m max wait'
+                : 'Extended 3m (180s) max timeout enabled — click to enforce 3s bound'
             }
           >
-            <Clock
-              className={`h-3.5 w-3.5 ${
-                timeLimitEnabled ? 'text-slate-400' : 'text-amber-400'
-              }`}
-            />
-            <span className="hidden lg:inline">Time Limit</span>
+            {isTimeoutLocked ? (
+              <Lock className="h-3.5 w-3.5 text-slate-400" />
+            ) : (
+              <Clock
+                className={`h-3.5 w-3.5 ${
+                  effectiveTimeLimitEnabled ? 'text-slate-400' : 'text-amber-400'
+                }`}
+              />
+            )}
+            <span className="hidden lg:inline">Timeout</span>
             <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded bg-slate-950/60">
-              {timeLimitEnabled ? '3s' : '2m max'}
+              {isTimeoutLocked
+                ? '3s locked'
+                : effectiveTimeLimitEnabled
+                ? '3s'
+                : '3m max'}
             </span>
           </button>
 
@@ -1315,13 +1377,13 @@ export const CustomProblemWorkspacePage: React.FC = () => {
                       <div className="flex-1 flex flex-col items-center justify-center p-6 text-slate-400 gap-3">
                         <Cpu className="h-8 w-8 text-sky-400 animate-pulse" />
                         <span className="text-xs font-mono text-slate-300 text-center">
-                          {timeLimitEnabled
+                          {effectiveTimeLimitEnabled
                             ? 'Compiling and executing in OpenJDK 25 standalone sandbox...'
-                            : 'Compiling and executing with time limit disabled (2m max wait)...'}
+                            : 'Compiling and executing with extended timeout (3m max wait)...'}
                         </span>
                         {elapsedRunSeconds > 0 && (
                           <span className="text-[11px] font-mono text-slate-500">
-                            Elapsed: {elapsedRunSeconds}s{!timeLimitEnabled ? ' / 120s max' : ''}
+                            Elapsed: {elapsedRunSeconds}s{!effectiveTimeLimitEnabled ? ' / 180s max' : ''}
                           </span>
                         )}
                       </div>

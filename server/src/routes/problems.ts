@@ -1,6 +1,10 @@
 import { Router, type Request, type Response } from 'express';
 import { getDb } from '../db/index.js';
 import type { Problem, Submission } from '../db/schema.js';
+import {
+  getExtendedTimeoutPolicy,
+  resolveEffectiveTimeLimitEnabled,
+} from '../utils/execution-options.js';
 import '../types.js';
 
 export const problemsRouter = Router();
@@ -12,6 +16,7 @@ export const problemsRouter = Router();
 problemsRouter.get('/', (req: Request, res: Response) => {
   const visitorId = req.visitorId;
   const db = getDb();
+  const policy = getExtendedTimeoutPolicy(db);
 
   const problems = db.prepare(`
     SELECT 
@@ -19,6 +24,7 @@ problemsRouter.get('/', (req: Request, res: Response) => {
       p.slug, 
       p.title, 
       p.difficulty,
+      COALESCE(p.time_limit_enabled, 1) AS time_limit_enabled,
       CASE 
         WHEN EXISTS (
           SELECT 1 FROM submissions s 
@@ -41,6 +47,7 @@ problemsRouter.get('/', (req: Request, res: Response) => {
     slug: string;
     title: string;
     difficulty: 'Easy' | 'Medium' | 'Hard';
+    time_limit_enabled: number;
     status: 'solved' | 'attempted' | 'unsolved';
   }>;
 
@@ -49,6 +56,11 @@ problemsRouter.get('/', (req: Request, res: Response) => {
     slug: p.slug,
     title: p.title,
     difficulty: p.difficulty,
+    time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+      p.time_limit_enabled !== 0,
+      policy.enabled
+    ),
+    extended_timeout_allowed: policy.enabled,
     status: p.status,
     solvedStatus: p.status.toUpperCase() as 'SOLVED' | 'ATTEMPTED' | 'UNSOLVED',
     isSolved: p.status === 'solved',
@@ -66,12 +78,13 @@ problemsRouter.get('/:slug', (req: Request, res: Response) => {
   const { slug } = req.params;
   const visitorId = req.visitorId;
   const db = getDb();
+  const policy = getExtendedTimeoutPolicy(db);
 
   const problem = db.prepare(`
-    SELECT id, slug, title, difficulty, description_md, starter_code
+    SELECT id, slug, title, difficulty, description_md, starter_code, COALESCE(time_limit_enabled, 1) AS time_limit_enabled
     FROM problems
     WHERE slug = ? AND COALESCE(is_published, 1) = 1
-  `).get(slug) as Pick<Problem, 'id' | 'slug' | 'title' | 'difficulty' | 'description_md' | 'starter_code'> | undefined;
+  `).get(slug) as Pick<Problem, 'id' | 'slug' | 'title' | 'difficulty' | 'description_md' | 'starter_code' | 'time_limit_enabled'> | undefined;
 
   if (!problem) {
     res.status(404).json({ error: 'Problem not found' });
@@ -112,6 +125,11 @@ problemsRouter.get('/:slug', (req: Request, res: Response) => {
     difficulty: problem.difficulty,
     description_md: problem.description_md,
     starter_code: problem.starter_code,
+    time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+      problem.time_limit_enabled !== 0,
+      policy.enabled
+    ),
+    extended_timeout_allowed: policy.enabled,
     sample_cases: sampleCases,
     sampleCases: sampleCases,
     userStatus,

@@ -27,6 +27,8 @@ import {
   FileText,
   Loader2,
   Terminal,
+  Clock,
+  Lock,
 } from 'lucide-react';
 
 export interface ProblemEditorInitialData {
@@ -38,6 +40,7 @@ export interface ProblemEditorInitialData {
   starter_code?: string;
   test_harness_code?: string;
   is_published?: number;
+  time_limit_enabled?: boolean;
   test_cases?: AdminTestCase[];
   source_custom_problem_id?: string;
   sample_solution_code?: string;
@@ -45,6 +48,7 @@ export interface ProblemEditorInitialData {
 
 interface ProblemEditorModalProps {
   initialData?: ProblemEditorInitialData | null;
+  extendedTimeoutAllowed?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -151,6 +155,7 @@ const DEFAULT_SAMPLE_SOLUTION = `class Solution {
 
 export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
   initialData,
+  extendedTimeoutAllowed = true,
   onClose,
   onSaved,
 }) => {
@@ -168,6 +173,9 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
   const [difficulty, setDifficulty] = useState<Difficulty>(initialData?.difficulty || 'Medium');
   const [isPublished, setIsPublished] = useState<boolean>(
     initialData?.is_published === undefined ? true : initialData.is_published === 1
+  );
+  const [timeLimitEnabled, setTimeLimitEnabled] = useState<boolean>(
+    initialData?.time_limit_enabled ?? true
   );
   const [descriptionMd, setDescriptionMd] = useState<string>(initialData?.description_md || '');
   const [descTab, setDescTab] = useState<'edit' | 'preview'>('edit');
@@ -201,11 +209,26 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
     initialData?.sample_solution_code || initialData?.starter_code || DEFAULT_SAMPLE_SOLUTION
   );
   const [dryRunRunning, setDryRunRunning] = useState<boolean>(false);
+  const [dryRunElapsedSeconds, setDryRunElapsedSeconds] = useState<number>(0);
   const [dryRunResult, setDryRunResult] = useState<ExecutionResult | null>(null);
   const [dryRunError, setDryRunError] = useState<string | null>(null);
 
+  const effectiveExtendedAllowed = extendedTimeoutAllowed;
+  const effectiveDryRunTimeLimit = !effectiveExtendedAllowed ? true : timeLimitEnabled;
+
   // Active section tab in editor
   const [activeEditorTab, setActiveEditorTab] = useState<'meta' | 'starter' | 'harness' | 'testcases' | 'dryrun'>('meta');
+
+  useEffect(() => {
+    if (!dryRunRunning) {
+      setDryRunElapsedSeconds(0);
+      return;
+    }
+    const interval = setInterval(() => {
+      setDryRunElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [dryRunRunning]);
 
   // Load problem details if editing
   useEffect(() => {
@@ -221,6 +244,7 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
             setIsSlugManuallyEdited(true);
             setDifficulty(data.difficulty);
             setIsPublished(data.is_published === 1);
+            setTimeLimitEnabled(data.time_limit_enabled ?? true);
             setDescriptionMd(data.description_md || '');
             setStarterCode(data.starter_code || DEFAULT_STARTER_CODE);
             setTestHarnessCode(data.test_harness_code || DEFAULT_HARNESS_TEMPLATE);
@@ -333,6 +357,7 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
       const payload = {
         test_harness_code: testHarnessCode,
         solution_code: sampleSolutionCode,
+        time_limit_enabled: timeLimitEnabled,
         test_cases: testCases.map((tc) => ({
           input_payload: tc.input_payload || tc.input_display,
           input_display: tc.input_display,
@@ -411,6 +436,7 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
         starter_code: starterCode,
         test_harness_code: testHarnessCode,
         is_published: isPublished ? 1 : 0,
+        time_limit_enabled: timeLimitEnabled,
         test_cases: testCases.map((tc, idx) => ({
           input_display: tc.input_display || '',
           input_payload: tc.input_payload || tc.input_display || '',
@@ -662,6 +688,68 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
                           </span>
                         </div>
                       </label>
+                    </div>
+
+                    {/* Extended Execution Timeout Toggle */}
+                    <div className="md:col-span-12 pt-2">
+                      <div className="p-3.5 rounded-xl bg-slate-900 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <label
+                          className={`relative flex items-center gap-3 select-none ${
+                            effectiveExtendedAllowed ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!effectiveExtendedAllowed}
+                            checked={effectiveExtendedAllowed && !timeLimitEnabled}
+                            onChange={(e) => {
+                              if (effectiveExtendedAllowed) {
+                                setTimeLimitEnabled(!e.target.checked);
+                              }
+                            }}
+                            className="sr-only peer"
+                          />
+                          <div className="w-10 h-5 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-600 flex-shrink-0"></div>
+                          <div className="flex flex-col">
+                            <span className="text-sm font-semibold text-slate-200 flex items-center gap-1.5">
+                              {!effectiveExtendedAllowed ? (
+                                <Lock className="h-3.5 w-3.5 text-rose-400" />
+                              ) : (
+                                <Clock className={`h-3.5 w-3.5 ${!timeLimitEnabled ? 'text-amber-400' : 'text-slate-400'}`} />
+                              )}
+                              <span>
+                                {!effectiveExtendedAllowed
+                                  ? 'Extended 3m Timeout Disabled Globally (3s Bound Enforced)'
+                                  : !timeLimitEnabled
+                                  ? 'Extended Execution Timeout Enabled (3m Max)'
+                                  : 'Standard Execution Time Limit (3s Bound)'}
+                              </span>
+                            </span>
+                            <span className="text-[11px] text-slate-500">
+                              {!effectiveExtendedAllowed
+                                ? 'Disabled in Admin global timeout settings or server environment — all executions currently enforce strict 3s bound'
+                                : !timeLimitEnabled
+                                ? 'Disables strict 3s limit and allows up to 3 minutes (180s) for runs, submissions & dry-runs on this problem'
+                                : 'Default 3s bound active per run/submission; enable to allow up to 3m max execution wait'}
+                            </span>
+                          </div>
+                        </label>
+                        <span
+                          className={`text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg border self-start sm:self-center ${
+                            !effectiveExtendedAllowed
+                              ? 'bg-rose-500/10 text-rose-300 border-rose-500/30'
+                              : !timeLimitEnabled
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-slate-950 text-slate-400 border-slate-800'
+                          }`}
+                        >
+                          {!effectiveExtendedAllowed
+                            ? '3s forced (global OFF)'
+                            : !timeLimitEnabled
+                            ? '3m max (180s)'
+                            : '3s bound'}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -939,7 +1027,46 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!effectiveDryRunTimeLimit}
+                        disabled={!effectiveExtendedAllowed}
+                        onClick={() => {
+                          if (effectiveExtendedAllowed) {
+                            setTimeLimitEnabled((prev) => !prev);
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 ${
+                          !effectiveExtendedAllowed
+                            ? 'bg-slate-900 text-slate-400 border-slate-800 cursor-not-allowed'
+                            : !effectiveDryRunTimeLimit
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/20'
+                            : 'bg-slate-800/80 text-slate-300 border-slate-700 hover:bg-slate-800 hover:text-white'
+                        }`}
+                        title={
+                          !effectiveExtendedAllowed
+                            ? 'Extended 3m timeout is disabled globally by Admin / Backend Config'
+                            : effectiveDryRunTimeLimit
+                            ? 'Standard 3s bound active — click to enable extended 3m max timeout for dry-run & problem'
+                            : 'Extended 3m (180s) max timeout enabled — click to restore strict 3s bound'
+                        }
+                      >
+                        {!effectiveExtendedAllowed ? (
+                          <Lock className="h-3.5 w-3.5 text-rose-400" />
+                        ) : (
+                          <Clock className={`h-3.5 w-3.5 ${!effectiveDryRunTimeLimit ? 'text-amber-400' : 'text-slate-400'}`} />
+                        )}
+                        <span>
+                          Timeout:{' '}
+                          {!effectiveExtendedAllowed
+                            ? '3s Locked'
+                            : effectiveDryRunTimeLimit
+                            ? '3s Bound'
+                            : '3m Max'}
+                        </span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => setSampleSolutionCode(starterCode)}
@@ -957,7 +1084,9 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
                         {dryRunRunning ? (
                           <>
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            <span>Compiling & Testing...</span>
+                            <span>
+                              {effectiveDryRunTimeLimit ? 'Compiling & Testing...' : 'Testing (3m max)...'}
+                            </span>
                           </>
                         ) : (
                           <>
@@ -1001,7 +1130,16 @@ export const ProblemEditorModal: React.FC<ProblemEditorModalProps> = ({
                         {dryRunRunning ? (
                           <div className="h-full flex flex-col items-center justify-center text-slate-400 gap-3">
                             <Loader2 className="h-7 w-7 animate-spin text-emerald-400" />
-                            <span className="text-xs font-mono">Executing in secure isolated container...</span>
+                            <span className="text-xs font-mono">
+                              {timeLimitEnabled
+                                ? 'Executing in secure isolated container...'
+                                : 'Executing with extended timeout (3m max wait)...'}
+                            </span>
+                            {dryRunElapsedSeconds > 0 && (
+                              <span className="text-[11px] font-mono text-slate-500">
+                                Elapsed: {dryRunElapsedSeconds}s{!timeLimitEnabled ? ' / 180s max' : ''}
+                              </span>
+                            )}
                           </div>
                         ) : dryRunError ? (
                           <div className="p-4 rounded-xl bg-rose-950/30 border border-rose-900/50 text-rose-300 space-y-2">

@@ -5,10 +5,11 @@ import { getDb } from '../db/index.js';
 import type { CustomProblem, CustomProblemRun } from '../db/schema.js';
 import { executeStandaloneJava, type StandaloneTestCase } from '../runner/index.js';
 import {
-  EXECUTION_TIMEOUT_MS,
-  MAX_EXECUTION_TIMEOUT_MS,
-  COMPILE_TIMEOUT_MS,
-} from '../config.js';
+  parseBooleanFlag,
+  buildExecutionTimeoutOptions,
+  getExtendedTimeoutPolicy,
+  resolveEffectiveTimeLimitEnabled,
+} from '../utils/execution-options.js';
 import '../types.js';
 
 export const customProblemsRouter = Router();
@@ -47,13 +48,6 @@ function computeStatementHash(statement?: string | null): string | null {
   const trimmed = statement.trim().toLowerCase();
   if (!trimmed) return null;
   return crypto.createHash('sha256').update(trimmed).digest('hex');
-}
-
-function parseBooleanFlag(value: unknown): boolean | null {
-  if (typeof value === 'boolean') return value;
-  if (value === 1 || value === '1' || value === 'true') return true;
-  if (value === 0 || value === '0' || value === 'false') return false;
-  return null;
 }
 
 function validatePayload(body: {
@@ -171,10 +165,16 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
     return;
   }
 
+  const db = getDb();
+  const policy = getExtendedTimeoutPolicy(db);
   const testCasesEnabled =
     test_cases_enabled !== undefined ? Boolean(parseBooleanFlag(test_cases_enabled)) : true;
-  const timeLimitEnabled =
-    time_limit_enabled !== undefined ? Boolean(parseBooleanFlag(time_limit_enabled)) : true;
+  const requestedTimeLimitEnabled =
+    time_limit_enabled !== undefined ? Boolean(parseBooleanFlag(time_limit_enabled)) : false;
+  const effectiveTimeLimitEnabled = resolveEffectiveTimeLimitEnabled(
+    requestedTimeLimitEnabled,
+    policy.enabled
+  );
 
   const id = uuidv4();
   const statementStr = typeof problem_statement === 'string' ? problem_statement : '';
@@ -190,11 +190,10 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
     ? JSON.stringify(custom_test_cases)
     : '[]';
 
-  const db = getDb();
   db.prepare(`
     INSERT INTO custom_problems (
-      id, visitor_id, title, problem_statement, statement_hash, code, custom_test_cases_json, test_cases_enabled, time_limit_enabled, promoted_problem_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, datetime('now'), datetime('now'))
+      id, visitor_id, title, problem_statement, statement_hash, code, custom_test_cases_json, test_cases_enabled, time_limit_enabled, time_limit_locked_by_admin, promoted_problem_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, datetime('now'), datetime('now'))
   `).run(
     id,
     visitorId,
@@ -204,13 +203,15 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
     codeStr,
     testCasesJson,
     testCasesEnabled ? 1 : 0,
-    timeLimitEnabled ? 1 : 0
+    effectiveTimeLimitEnabled ? 1 : 0
   );
 
   res.status(201).json({
     id,
     test_cases_enabled: testCasesEnabled,
-    time_limit_enabled: timeLimitEnabled,
+    time_limit_enabled: effectiveTimeLimitEnabled,
+    extended_timeout_allowed: policy.enabled,
+    time_limit_locked_by_admin: false,
   });
 });
 
@@ -226,6 +227,7 @@ customProblemsRouter.get('/', (req: Request, res: Response) => {
   }
 
   const db = getDb();
+  const policy = getExtendedTimeoutPolicy(db);
   const problems = db.prepare(`
     SELECT 
       cp.id,
@@ -237,6 +239,7 @@ customProblemsRouter.get('/', (req: Request, res: Response) => {
       cp.custom_test_cases_json,
       cp.test_cases_enabled,
       cp.time_limit_enabled,
+      COALESCE(cp.time_limit_locked_by_admin, 0) AS time_limit_locked_by_admin,
       cp.promoted_problem_id,
       cp.created_at,
       cp.updated_at,
@@ -253,6 +256,7 @@ customProblemsRouter.get('/', (req: Request, res: Response) => {
     } catch {
       customTestCases = [];
     }
+    const lockedByAdmin = p.time_limit_locked_by_admin === 1;
 
     return {
       id: p.id,
@@ -264,7 +268,13 @@ customProblemsRouter.get('/', (req: Request, res: Response) => {
       custom_test_cases: customTestCases,
       customTestCases,
       test_cases_enabled: p.test_cases_enabled !== 0,
-      time_limit_enabled: p.time_limit_enabled !== 0,
+      time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+        p.time_limit_enabled !== 0,
+        policy.enabled,
+        lockedByAdmin
+      ),
+      extended_timeout_allowed: policy.enabled,
+      time_limit_locked_by_admin: lockedByAdmin,
       promoted_problem_id: p.promoted_problem_id,
       is_promoted: p.promoted_problem_id !== null,
       created_at: p.created_at,
@@ -331,6 +341,9 @@ customProblemsRouter.get('/:id', (req: Request, res: Response) => {
     LIMIT 20
   `).all(id) as CustomProblemRun[];
 
+  const policy = getExtendedTimeoutPolicy(db);
+  const lockedByAdmin = problem.time_limit_locked_by_admin === 1;
+
   res.json({
     id: problem.id,
     visitor_id: problem.visitor_id,
@@ -341,7 +354,13 @@ customProblemsRouter.get('/:id', (req: Request, res: Response) => {
     custom_test_cases: customTestCases,
     customTestCases,
     test_cases_enabled: problem.test_cases_enabled !== 0,
-    time_limit_enabled: problem.time_limit_enabled !== 0,
+    time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+      problem.time_limit_enabled !== 0,
+      policy.enabled,
+      lockedByAdmin
+    ),
+    extended_timeout_allowed: policy.enabled,
+    time_limit_locked_by_admin: lockedByAdmin,
     promoted_problem_id: problem.promoted_problem_id,
     is_promoted: problem.promoted_problem_id !== null,
     created_at: problem.created_at,
@@ -401,6 +420,9 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
     return;
   }
 
+  const policy = getExtendedTimeoutPolicy(db);
+  const lockedByAdmin = problem.time_limit_locked_by_admin === 1;
+
   const updatedTitle = typeof title === 'string' ? title.trim() : problem.title;
   const updatedStatement = typeof problem_statement === 'string' ? problem_statement : problem.problem_statement;
   const updatedHash = computeStatementHash(updatedStatement);
@@ -413,7 +435,11 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
     parsedEnabled !== null ? (parsedEnabled ? 1 : 0) : problem.test_cases_enabled;
   const parsedTimeLimit = parseBooleanFlag(time_limit_enabled);
   const updatedTimeLimitEnabled =
-    parsedTimeLimit !== null ? (parsedTimeLimit ? 1 : 0) : problem.time_limit_enabled;
+    policy.enabled && !lockedByAdmin && parsedTimeLimit !== null
+      ? parsedTimeLimit
+        ? 1
+        : 0
+      : problem.time_limit_enabled;
 
   db.prepare(`
     UPDATE custom_problems SET
@@ -437,7 +463,16 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
     id
   );
 
-  res.json({ success: true });
+  res.json({
+    success: true,
+    time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+      updatedTimeLimitEnabled !== 0,
+      policy.enabled,
+      lockedByAdmin
+    ),
+    extended_timeout_allowed: policy.enabled,
+    time_limit_locked_by_admin: lockedByAdmin,
+  });
 });
 
 /**
@@ -497,6 +532,9 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     return;
   }
 
+  const policy = getExtendedTimeoutPolicy(db);
+  const lockedByAdmin = problem.time_limit_locked_by_admin === 1;
+
   // Optional auto-save
   const hasUpdates =
     title !== undefined ||
@@ -512,7 +550,7 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
   let currentCode = problem.code;
   let currentTestCasesJson = problem.custom_test_cases_json;
   let currentTestCasesEnabled = problem.test_cases_enabled !== 0;
-  let currentTimeLimitEnabled = problem.time_limit_enabled !== 0;
+  let storedTimeLimitEnabled = problem.time_limit_enabled !== 0;
 
   if (hasUpdates) {
     currentTitle = typeof title === 'string' ? title.trim() : problem.title;
@@ -527,8 +565,8 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
       currentTestCasesEnabled = parsedEnabled;
     }
     const parsedTimeLimit = parseBooleanFlag(time_limit_enabled);
-    if (parsedTimeLimit !== null) {
-      currentTimeLimitEnabled = parsedTimeLimit;
+    if (policy.enabled && !lockedByAdmin && parsedTimeLimit !== null) {
+      storedTimeLimitEnabled = parsedTimeLimit;
     }
 
     db.prepare(`
@@ -549,10 +587,16 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
       currentCode,
       currentTestCasesJson,
       currentTestCasesEnabled ? 1 : 0,
-      currentTimeLimitEnabled ? 1 : 0,
+      storedTimeLimitEnabled ? 1 : 0,
       id
     );
   }
+
+  const effectiveTimeLimitEnabled = resolveEffectiveTimeLimitEnabled(
+    storedTimeLimitEnabled,
+    policy.enabled,
+    lockedByAdmin
+  );
 
   if (!currentCode || !currentCode.trim()) {
     res.status(400).json({ error: 'Code is required' });
@@ -580,16 +624,7 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     const execResult = await executeStandaloneJava(
       currentCode,
       currentTestCasesEnabled ? testCasesToRun : [],
-      currentTimeLimitEnabled
-        ? {
-            timeoutMs: EXECUTION_TIMEOUT_MS,
-            compileTimeoutMs: COMPILE_TIMEOUT_MS,
-          }
-        : {
-            disableTimeLimit: true,
-            maxTotalTimeoutMs: MAX_EXECUTION_TIMEOUT_MS,
-            compileTimeoutMs: COMPILE_TIMEOUT_MS,
-          }
+      buildExecutionTimeoutOptions(effectiveTimeLimitEnabled, policy.enabled)
     );
 
     const rawStdout = execResult.stdout ?? execResult.results[0]?.stdout ?? '';
@@ -633,13 +668,15 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
       outputSummary,
       execResult.errorOutput || null,
       currentTestCasesEnabled ? 1 : 0,
-      currentTimeLimitEnabled ? 1 : 0
+      effectiveTimeLimitEnabled ? 1 : 0
     );
 
     res.json({
       verdict: execResult.verdict,
       test_cases_enabled: currentTestCasesEnabled,
-      time_limit_enabled: currentTimeLimitEnabled,
+      time_limit_enabled: effectiveTimeLimitEnabled,
+      extended_timeout_allowed: policy.enabled,
+      time_limit_locked_by_admin: lockedByAdmin,
       passedCount: currentTestCasesEnabled ? execResult.passedCount : undefined,
       passed_count: currentTestCasesEnabled ? execResult.passedCount : undefined,
       totalCount: currentTestCasesEnabled ? execResult.totalCount : undefined,

@@ -5,6 +5,8 @@ import { CheckCircle2, XCircle, AlertTriangle, Clock, Terminal, ChevronDown, Che
 interface ConsoleOutputProps {
   result: ExecutionResult | null;
   isRunning: boolean;
+  elapsedSeconds?: number;
+  timeLimitEnabled?: boolean;
   isCollapsed?: boolean;
   onToggleCollapse?: () => void;
 }
@@ -12,6 +14,8 @@ interface ConsoleOutputProps {
 export const ConsoleOutput: React.FC<ConsoleOutputProps> = ({
   result,
   isRunning,
+  elapsedSeconds = 0,
+  timeLimitEnabled = true,
   isCollapsed = false,
   onToggleCollapse,
 }) => {
@@ -103,8 +107,15 @@ export const ConsoleOutput: React.FC<ConsoleOutputProps> = ({
                 <Cpu className="h-8 w-8 text-sky-400 animate-pulse" />
               </div>
               <span className="text-sm font-mono text-slate-300">
-                Compiling and running against OpenJDK 25 sandbox...
+                {timeLimitEnabled
+                  ? 'Compiling and running against OpenJDK 25 sandbox...'
+                  : 'Compiling and running with extended timeout (3m max wait)...'}
               </span>
+              {elapsedSeconds > 0 && (
+                <span className="text-[11px] font-mono text-slate-500">
+                  Elapsed: {elapsedSeconds}s{!timeLimitEnabled ? ' / 180s max' : ''}
+                </span>
+              )}
             </div>
           )}
 

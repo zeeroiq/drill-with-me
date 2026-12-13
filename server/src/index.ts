@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import type { Server } from 'node:http';
 
 import { PORT } from './config.js';
-import { initDb, closeDb } from './db/index.js';
+import { initDb, closeDb, getDb } from './db/index.js';
+import { getExtendedTimeoutPolicy } from './utils/execution-options.js';
 import { visitorMiddleware } from './middleware/visitor.js';
 import { healthRouter } from './routes/health.js';
 import { problemsRouter } from './routes/problems.js';
@@ -31,6 +32,15 @@ app.use(healthRouter);
 app.use(visitorMiddleware);
 
 // 4. API Routes
+app.get('/api/runtime-config', (_req: Request, res: Response) => {
+  const policy = getExtendedTimeoutPolicy(getDb());
+  res.json({
+    extended_timeout_enabled: policy.enabled,
+    locked_by_env: policy.lockedByEnv,
+    default_timeout_ms: policy.defaultTimeoutMs,
+    max_timeout_ms: policy.maxTimeoutMs,
+  });
+});
 app.use('/api/problems', problemsRouter);
 app.use('/api/problems', executeRouter);
 app.use('/api/custom-problems', customProblemsRouter);

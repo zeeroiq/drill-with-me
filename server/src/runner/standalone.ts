@@ -11,7 +11,7 @@ import type { ExecutionOptions, ExecutionResult } from './types.js';
 
 const DEFAULT_COMPILE_TIMEOUT_MS = 5000;
 const DEFAULT_EXEC_TIMEOUT_MS = 3000;
-export const MAX_STANDALONE_TIMEOUT_MS = 120000; // 2 minutes hard ceiling
+export const MAX_STANDALONE_TIMEOUT_MS = 180000; // 3 minutes hard ceiling
 const DEFAULT_MAX_OUTPUT_BYTES = 65536; // 64 KB
 
 export type StandaloneTestStatus =

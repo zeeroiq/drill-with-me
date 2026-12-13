@@ -860,16 +860,16 @@ public class Main {
     expect(notFoundRes.status).toBe(404);
   });
 
-  it('12. Allows disabling 3s time limit bound up to 2m max wait while preserving 3s default', async () => {
+  it('12. Defaults custom problems to extended 3m timeout while letting users and admins toggle 3s bound', async () => {
     const client = new TestClient();
     await client.request('/api/problems');
 
+    // Creating a custom problem without specifying time_limit_enabled defaults to false (3m extended timeout)
     const createRes = await client.request('/api/custom-problems', {
       method: 'POST',
       body: {
         title: 'Long Execution Test',
         test_cases_enabled: false,
-        time_limit_enabled: false,
       },
     });
     expect(createRes.status).toBe(201);
@@ -885,7 +885,22 @@ public class Main {
 }
 `;
 
-    // With time_limit_enabled = true (3s bound), 3.25s sleep hits TIME_LIMIT_EXCEEDED
+    // Default extended timeout (time_limit_enabled = false -> 3m max) completes 3.25s sleep cleanly
+    const defaultExtendedRun = await client.request(`/api/custom-problems/${created.id}/run`, {
+      method: 'POST',
+      body: {
+        code: slowCode,
+        test_cases_enabled: false,
+      },
+    });
+    expect(defaultExtendedRun.status).toBe(200);
+    const defaultData = await defaultExtendedRun.json();
+    expect(defaultData.verdict).toBe('EXECUTED');
+    expect(defaultData.time_limit_enabled).toBe(false);
+    expect(defaultData.stdout?.trim()).toBe('Completed after 3.25s');
+    expect(defaultData.runtime_ms).toBeGreaterThanOrEqual(3000);
+
+    // Explicit opt-in to strict 3s bound (time_limit_enabled = true) hits TIME_LIMIT_EXCEEDED
     const boundedRun = await client.request(`/api/custom-problems/${created.id}/run`, {
       method: 'POST',
       body: {
@@ -899,32 +914,395 @@ public class Main {
     expect(boundedData.verdict).toBe('TIME_LIMIT_EXCEEDED');
     expect(boundedData.time_limit_enabled).toBe(true);
 
-    // With time_limit_enabled = false (2m max ceiling), 3.25s sleep completes cleanly
-    const extendedRun = await client.request(`/api/custom-problems/${created.id}/run`, {
-      method: 'POST',
-      body: {
-        code: slowCode,
-        test_cases_enabled: false,
-        time_limit_enabled: false,
-      },
-    });
-    expect(extendedRun.status).toBe(200);
-    const extendedData = await extendedRun.json();
-    expect(extendedData.verdict).toBe('EXECUTED');
-    expect(extendedData.time_limit_enabled).toBe(false);
-    expect(extendedData.stdout?.trim()).toBe('Completed after 3.25s');
-    expect(extendedData.runtime_ms).toBeGreaterThanOrEqual(3000);
-
-    // Verify persisted state and admin view
-    const detailRes = await client.request(`/api/custom-problems/${created.id}`);
-    const detail = await detailRes.json();
-    expect(detail.time_limit_enabled).toBe(false);
-    expect(detail.runs[0].time_limit_enabled).toBe(false);
-
+    // Admin can toggle timeout policy on anonymous custom problem via PATCH
     const admin = await createAdminClient();
+    const patchRes = await admin.request(`/api/admin/custom-problems/${created.id}`, {
+      method: 'PATCH',
+      body: { time_limit_enabled: false },
+    });
+    expect(patchRes.status).toBe(200);
+    const patchData = await patchRes.json();
+    expect(patchData.time_limit_enabled).toBe(false);
+
     const adminDetailRes = await admin.request(`/api/admin/custom-problems/${created.id}`);
     expect(adminDetailRes.status).toBe(200);
     const adminDetail = await adminDetailRes.json();
     expect(adminDetail.time_limit_enabled).toBe(false);
   }, 20000);
+
+  it('13. Admin UI APIs default curated problems/dry-runs to 3s bound and allow enabling 3m max timeout', async () => {
+    const admin = await createAdminClient();
+    const publicClient = new TestClient();
+    await publicClient.request('/api/problems');
+
+    const slowHarness = `
+public class Main {
+    public static void main(String[] args) {
+        Solution sol = new Solution();
+        int res = sol.solve();
+        boolean ok = (res == 42);
+        System.out.println("---TEST_RESULT_START---");
+        System.out.println("{\\"testIndex\\":0,\\"passed\\":" + ok + ",\\"input\\":\\"1\\",\\"expected\\":\\"42\\",\\"actual\\":\\"" + res + "\\"}");
+        System.out.println("---TEST_RESULT_END---");
+        System.out.println("---SUMMARY_START---");
+        System.out.println("{\\"passedCount\\":" + (ok ? 1 : 0) + ",\\"totalCount\\":1,\\"allPassed\\":" + ok + "}");
+        System.out.println("---SUMMARY_END---");
+    }
+}
+`;
+    const slowSolution = `
+public class Solution {
+    public int solve() {
+        try {
+            Thread.sleep(3250);
+        } catch (InterruptedException ignored) {}
+        return 42;
+    }
+}
+`;
+
+    // Dry-run defaults to 3s bound -> TLE
+    const defaultDryRun = await admin.request('/api/admin/problems/dry-run', {
+      method: 'POST',
+      body: {
+        solution_code: slowSolution,
+        test_harness_code: slowHarness,
+      },
+    });
+    expect(defaultDryRun.status).toBe(200);
+    const defaultDryRunData = await defaultDryRun.json();
+    expect(defaultDryRunData.verdict).toBe('TIME_LIMIT_EXCEEDED');
+    expect(defaultDryRunData.time_limit_enabled).toBe(true);
+
+    // Dry-run with admin enabling extended 3m timeout -> ACCEPTED
+    const extendedDryRun = await admin.request('/api/admin/problems/dry-run', {
+      method: 'POST',
+      body: {
+        solution_code: slowSolution,
+        test_harness_code: slowHarness,
+        time_limit_enabled: false,
+      },
+    });
+    expect(extendedDryRun.status).toBe(200);
+    const extendedDryRunData = await extendedDryRun.json();
+    expect(extendedDryRunData.verdict).toBe('ACCEPTED');
+    expect(extendedDryRunData.time_limit_enabled).toBe(false);
+    expect(extendedDryRunData.runtime_ms).toBeGreaterThanOrEqual(3000);
+
+    // Admin creates official problem defaulting to 3s bound
+    const slug = `extended-timeout-test-${Date.now()}`;
+    const createRes = await admin.request('/api/admin/problems', {
+      method: 'POST',
+      body: {
+        title: 'Extended Timeout Problem',
+        slug,
+        difficulty: 'Medium',
+        description_md: 'Tests admin extended timeout toggle.',
+        starter_code: 'class Solution {\n    public int solve() { return 0; }\n}',
+        test_harness_code: slowHarness,
+        is_published: 1,
+        test_cases: [
+          { input_display: '1', input_payload: '1', expected_output: '42', is_hidden: 0, sort_order: 1 },
+        ],
+      },
+    });
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    expect(created.time_limit_enabled).toBe(true);
+
+    // Bounded official problem hits TLE on public run
+    const boundedRun = await publicClient.request(`/api/problems/${slug}/run`, {
+      method: 'POST',
+      body: { code: slowSolution },
+    });
+    expect(boundedRun.status).toBe(200);
+    const boundedRunData = await boundedRun.json();
+    expect(boundedRunData.verdict).toBe('TIME_LIMIT_EXCEEDED');
+    expect(boundedRunData.time_limit_enabled).toBe(true);
+
+    // Admin enables extended 3m timeout via PUT
+    const updateRes = await admin.request(`/api/admin/problems/${created.id}`, {
+      method: 'PUT',
+      body: {
+        title: 'Extended Timeout Problem',
+        slug,
+        difficulty: 'Medium',
+        description_md: 'Tests admin extended timeout toggle.',
+        starter_code: 'class Solution {\n    public int solve() { return 0; }\n}',
+        test_harness_code: slowHarness,
+        is_published: 1,
+        time_limit_enabled: false,
+        test_cases: [
+          { input_display: '1', input_payload: '1', expected_output: '42', is_hidden: 0, sort_order: 1 },
+        ],
+      },
+    });
+    expect(updateRes.status).toBe(200);
+
+    // Admin detail & public detail both reflect time_limit_enabled = false
+    const adminProbDetail = await admin.request(`/api/admin/problems/${created.id}`);
+    const adminProbData = await adminProbDetail.json();
+    expect(adminProbData.time_limit_enabled).toBe(false);
+
+    const publicProbDetail = await publicClient.request(`/api/problems/${slug}`);
+    const publicProbData = await publicProbDetail.json();
+    expect(publicProbData.time_limit_enabled).toBe(false);
+
+    // Public run and submit now succeed with extended 3m timeout
+    const extRun = await publicClient.request(`/api/problems/${slug}/run`, {
+      method: 'POST',
+      body: { code: slowSolution },
+    });
+    expect(extRun.status).toBe(200);
+    const extRunData = await extRun.json();
+    expect(extRunData.verdict).toBe('ACCEPTED');
+    expect(extRunData.time_limit_enabled).toBe(false);
+    expect(extRunData.runtime_ms).toBeGreaterThanOrEqual(3000);
+
+    const extSubmit = await publicClient.request(`/api/problems/${slug}/submit`, {
+      method: 'POST',
+      body: { code: slowSolution },
+    });
+    expect(extSubmit.status).toBe(200);
+    const extSubmitData = await extSubmit.json();
+    expect(extSubmitData.verdict).toBe('ACCEPTED');
+    expect(extSubmitData.time_limit_enabled).toBe(false);
+
+    // Clean up created problem
+    const delRes = await admin.request(`/api/admin/problems/${created.id}`, {
+      method: 'DELETE',
+    });
+    expect(delRes.status).toBe(200);
+  }, 30000);
+
+  it('14. Global backend/Admin timeout disable enforces 3s bound for anonymous users even on custom problems', async () => {
+    const admin = await createAdminClient();
+    const anonClient = new TestClient();
+    await anonClient.request('/api/problems');
+
+    // Verify unauthenticated visitor cannot toggle /api/admin/settings
+    const unauthSettings = await anonClient.request('/api/admin/settings', {
+      method: 'PUT',
+      body: { extended_timeout_enabled: false },
+    });
+    expect(unauthSettings.status).toBe(401);
+
+    // 1. Anonymous user creates a custom problem while global extended timeout is enabled -> 3m default
+    const cpRes = await anonClient.request('/api/custom-problems', {
+      method: 'POST',
+      body: {
+        title: 'Anon Global Kill Switch Test',
+        test_cases_enabled: false,
+      },
+    });
+    expect(cpRes.status).toBe(201);
+    const cp = await cpRes.json();
+    expect(cp.time_limit_enabled).toBe(false);
+    expect(cp.extended_timeout_allowed).toBe(true);
+
+    // Admin creates a published problem with extended timeout opted in
+    const slug = `global-switch-curated-${Date.now()}`;
+    const slowHarness = `
+public class Main {
+    public static void main(String[] args) {
+        Solution sol = new Solution();
+        int res = sol.solve();
+        boolean ok = (res == 1);
+        System.out.println("---TEST_RESULT_START---");
+        System.out.println("{\\"testIndex\\":0,\\"passed\\":" + ok + ",\\"input\\":\\"1\\",\\"expected\\":\\"1\\",\\"actual\\":\\"" + res + "\\"}");
+        System.out.println("---TEST_RESULT_END---");
+        System.out.println("---SUMMARY_START---");
+        System.out.println("{\\"passedCount\\":" + (ok ? 1 : 0) + ",\\"totalCount\\":1,\\"allPassed\\":" + ok + "}");
+        System.out.println("---SUMMARY_END---");
+    }
+}
+`;
+    const slowSolution = `
+public class Solution {
+    public int solve() {
+        try {
+            Thread.sleep(3250);
+        } catch (InterruptedException ignored) {}
+        return 1;
+    }
+}
+`;
+    const curatedRes = await admin.request('/api/admin/problems', {
+      method: 'POST',
+      body: {
+        title: 'Curated Timeout Global Test',
+        slug,
+        difficulty: 'Easy',
+        description_md: 'Tests global kill switch.',
+        starter_code: 'class Solution {\n    public int solve() { return 0; }\n}',
+        test_harness_code: slowHarness,
+        is_published: 1,
+        time_limit_enabled: false,
+        test_cases: [
+          { input_display: '1', input_payload: '1', expected_output: '1', is_hidden: 0, sort_order: 1 },
+        ],
+      },
+    });
+    expect(curatedRes.status).toBe(201);
+    const curated = await curatedRes.json();
+
+    const slowMain = `
+public class Main {
+    public static void main(String[] args) throws Exception {
+        Thread.sleep(3250);
+        System.out.println("Done after 3.25s");
+    }
+}
+`;
+
+    try {
+      // 2. Admin disables extended timeout globally from backend settings
+      const disableRes = await admin.request('/api/admin/settings', {
+        method: 'PUT',
+        body: { extended_timeout_enabled: false },
+      });
+      expect(disableRes.status).toBe(200);
+      const disableData = await disableRes.json();
+      expect(disableData.extended_timeout_enabled).toBe(false);
+
+      // Public runtime config reports disabled
+      const cfgRes = await anonClient.request('/api/runtime-config');
+      expect(cfgRes.status).toBe(200);
+      const cfg = await cfgRes.json();
+      expect(cfg.extended_timeout_enabled).toBe(false);
+
+      // Existing custom problem now reports effective time_limit_enabled = true and extended_timeout_allowed = false
+      const existingGet = await anonClient.request(`/api/custom-problems/${cp.id}`);
+      const existingData = await existingGet.json();
+      expect(existingData.time_limit_enabled).toBe(true);
+      expect(existingData.extended_timeout_allowed).toBe(false);
+
+      // Newly created custom problem attempting time_limit_enabled: false is forced to 3s bound
+      const newCpRes = await anonClient.request('/api/custom-problems', {
+        method: 'POST',
+        body: {
+          title: 'Cannot Bypass When Disabled',
+          test_cases_enabled: false,
+          time_limit_enabled: false,
+        },
+      });
+      expect(newCpRes.status).toBe(201);
+      const newCp = await newCpRes.json();
+      expect(newCp.time_limit_enabled).toBe(true);
+      expect(newCp.extended_timeout_allowed).toBe(false);
+
+      // Running existing custom problem (even sending time_limit_enabled: false) hits TIME_LIMIT_EXCEEDED at 3s
+      const blockedCustomRun = await anonClient.request(`/api/custom-problems/${cp.id}/run`, {
+        method: 'POST',
+        body: {
+          code: slowMain,
+          test_cases_enabled: false,
+          time_limit_enabled: false,
+        },
+      });
+      expect(blockedCustomRun.status).toBe(200);
+      const blockedCustomData = await blockedCustomRun.json();
+      expect(blockedCustomData.verdict).toBe('TIME_LIMIT_EXCEEDED');
+      expect(blockedCustomData.time_limit_enabled).toBe(true);
+      expect(blockedCustomData.extended_timeout_allowed).toBe(false);
+
+      // Curated official problem with time_limit_enabled=false also enforces 3s bound now
+      const curatedDetail = await anonClient.request(`/api/problems/${slug}`);
+      const curatedDetailData = await curatedDetail.json();
+      expect(curatedDetailData.time_limit_enabled).toBe(true);
+      expect(curatedDetailData.extended_timeout_allowed).toBe(false);
+
+      const blockedCuratedRun = await anonClient.request(`/api/problems/${slug}/run`, {
+        method: 'POST',
+        body: { code: slowSolution },
+      });
+      expect(blockedCuratedRun.status).toBe(200);
+      const blockedCuratedData = await blockedCuratedRun.json();
+      expect(blockedCuratedData.verdict).toBe('TIME_LIMIT_EXCEEDED');
+      expect(blockedCuratedData.time_limit_enabled).toBe(true);
+
+      // 3. Admin re-enables global extended timeout -> existing custom problem resumes 3m extended timeout
+      const reenableRes = await admin.request('/api/admin/settings', {
+        method: 'PUT',
+        body: { extended_timeout_enabled: true },
+      });
+      expect(reenableRes.status).toBe(200);
+
+      const resumedCustomRun = await anonClient.request(`/api/custom-problems/${cp.id}/run`, {
+        method: 'POST',
+        body: {
+          code: slowMain,
+          test_cases_enabled: false,
+        },
+      });
+      expect(resumedCustomRun.status).toBe(200);
+      const resumedData = await resumedCustomRun.json();
+      expect(resumedData.verdict).toBe('EXECUTED');
+      expect(resumedData.time_limit_enabled).toBe(false);
+      expect(resumedData.extended_timeout_allowed).toBe(true);
+
+      // 4. Admin locks ONE specific custom problem session to 3s -> anonymous PUT/run cannot override it
+      const lockRes = await admin.request(`/api/admin/custom-problems/${cp.id}`, {
+        method: 'PATCH',
+        body: { time_limit_enabled: true },
+      });
+      expect(lockRes.status).toBe(200);
+      const lockData = await lockRes.json();
+      expect(lockData.time_limit_locked_by_admin).toBe(true);
+      expect(lockData.time_limit_enabled).toBe(true);
+
+      const lockedPut = await anonClient.request(`/api/custom-problems/${cp.id}`, {
+        method: 'PUT',
+        body: { time_limit_enabled: false },
+      });
+      const lockedPutData = await lockedPut.json();
+      expect(lockedPutData.time_limit_enabled).toBe(true);
+      expect(lockedPutData.time_limit_locked_by_admin).toBe(true);
+
+      const lockedRun = await anonClient.request(`/api/custom-problems/${cp.id}/run`, {
+        method: 'POST',
+        body: {
+          code: slowMain,
+          test_cases_enabled: false,
+          time_limit_enabled: false,
+        },
+      });
+      const lockedRunData = await lockedRun.json();
+      expect(lockedRunData.verdict).toBe('TIME_LIMIT_EXCEEDED');
+      expect(lockedRunData.time_limit_locked_by_admin).toBe(true);
+
+      // 5. Env override EXTENDED_TIMEOUT_ENABLED=false forces 3s even when DB setting is ON
+      const prevEnv = process.env.EXTENDED_TIMEOUT_ENABLED;
+      try {
+        process.env.EXTENDED_TIMEOUT_ENABLED = 'false';
+        const envCfgRes = await anonClient.request('/api/runtime-config');
+        const envCfg = await envCfgRes.json();
+        expect(envCfg.extended_timeout_enabled).toBe(false);
+        expect(envCfg.locked_by_env).toBe(true);
+
+        const envBlockedRun = await anonClient.request(`/api/custom-problems/${newCp.id}/run`, {
+          method: 'POST',
+          body: { code: slowMain, test_cases_enabled: false, time_limit_enabled: false },
+        });
+        const envBlockedData = await envBlockedRun.json();
+        expect(envBlockedData.verdict).toBe('TIME_LIMIT_EXCEEDED');
+        expect(envBlockedData.extended_timeout_allowed).toBe(false);
+      } finally {
+        if (prevEnv === undefined) {
+          delete process.env.EXTENDED_TIMEOUT_ENABLED;
+        } else {
+          process.env.EXTENDED_TIMEOUT_ENABLED = prevEnv;
+        }
+      }
+    } finally {
+      // Restore DB setting to enabled and clean up created curated problem
+      await admin.request('/api/admin/settings', {
+        method: 'PUT',
+        body: { extended_timeout_enabled: true },
+      });
+      await admin.request(`/api/admin/problems/${curated.id}`, {
+        method: 'DELETE',
+      });
+    }
+  }, 45000);
 });

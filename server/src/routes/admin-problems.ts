@@ -3,7 +3,12 @@ import { getDb } from '../db/index.js';
 import type { Problem, TestCase } from '../db/schema.js';
 import { requireAdmin } from '../middleware/auth.js';
 import { executeJava, dryRunProblem } from '../runner/index.js';
-import { EXECUTION_TIMEOUT_MS, COMPILE_TIMEOUT_MS } from '../config.js';
+import {
+  parseBooleanFlag,
+  buildExecutionTimeoutOptions,
+  getExtendedTimeoutPolicy,
+  resolveEffectiveTimeLimitEnabled,
+} from '../utils/execution-options.js';
 import '../types.js';
 
 export const adminProblemsRouter = Router();
@@ -17,6 +22,7 @@ adminProblemsRouter.use(requireAdmin);
  */
 adminProblemsRouter.get('/', (_req: Request, res: Response) => {
   const db = getDb();
+  const policy = getExtendedTimeoutPolicy(db);
 
   const problems = db.prepare(`
     SELECT 
@@ -25,6 +31,7 @@ adminProblemsRouter.get('/', (_req: Request, res: Response) => {
       p.title, 
       p.difficulty, 
       COALESCE(p.is_published, 1) AS is_published, 
+      COALESCE(p.time_limit_enabled, 1) AS time_limit_enabled,
       p.created_at, 
       p.updated_at,
       (SELECT COUNT(*) FROM test_cases tc WHERE tc.problem_id = p.id) AS testCasesCount,
@@ -38,6 +45,7 @@ adminProblemsRouter.get('/', (_req: Request, res: Response) => {
     title: string;
     difficulty: 'Easy' | 'Medium' | 'Hard';
     is_published: number;
+    time_limit_enabled: number;
     created_at: string;
     updated_at: string | null;
     testCasesCount: number;
@@ -52,6 +60,12 @@ adminProblemsRouter.get('/', (_req: Request, res: Response) => {
     difficulty: p.difficulty,
     is_published: p.is_published,
     isPublished: p.is_published === 1,
+    time_limit_enabled: p.time_limit_enabled !== 0,
+    effective_time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+      p.time_limit_enabled !== 0,
+      policy.enabled
+    ),
+    extended_timeout_allowed: policy.enabled,
     created_at: p.created_at,
     updated_at: p.updated_at,
     testCasesCount: p.testCasesCount,
@@ -67,7 +81,7 @@ adminProblemsRouter.get('/', (_req: Request, res: Response) => {
  * Executes draft solution and harness against sandbox without saving to database.
  */
 adminProblemsRouter.post('/dry-run', async (req: Request, res: Response) => {
-  const { test_harness_code, solution_code, test_cases } = req.body || {};
+  const { test_harness_code, solution_code, time_limit_enabled } = req.body || {};
 
   if (!test_harness_code || typeof test_harness_code !== 'string' || !test_harness_code.trim()) {
     res.status(400).json({ error: 'Test harness code is required' });
@@ -79,15 +93,29 @@ adminProblemsRouter.post('/dry-run', async (req: Request, res: Response) => {
     return;
   }
 
+  if (time_limit_enabled !== undefined && parseBooleanFlag(time_limit_enabled) === null) {
+    res.status(400).json({ error: 'time_limit_enabled must be a boolean' });
+    return;
+  }
+
+  const policy = getExtendedTimeoutPolicy(getDb());
+  const parsedTimeLimit = parseBooleanFlag(time_limit_enabled);
+  const requestedTimeLimitEnabled = parsedTimeLimit !== null ? parsedTimeLimit : true;
+  const effectiveTimeLimitEnabled = resolveEffectiveTimeLimitEnabled(
+    requestedTimeLimitEnabled,
+    policy.enabled
+  );
+
   try {
     const execResult = await executeJava(solution_code, test_harness_code, {
       isSubmit: true,
-      timeoutMs: EXECUTION_TIMEOUT_MS,
-      compileTimeoutMs: COMPILE_TIMEOUT_MS,
+      ...buildExecutionTimeoutOptions(effectiveTimeLimitEnabled, policy.enabled),
     });
 
     res.json({
       verdict: execResult.verdict,
+      time_limit_enabled: effectiveTimeLimitEnabled,
+      extended_timeout_allowed: policy.enabled,
       passedCount: execResult.passedCount,
       totalCount: execResult.totalCount,
       runtime_ms: execResult.runtime_ms,
@@ -118,6 +146,7 @@ adminProblemsRouter.get('/:id', (req: Request, res: Response) => {
   }
 
   const db = getDb();
+  const policy = getExtendedTimeoutPolicy(db);
   const problem = db.prepare(`
     SELECT 
       id, 
@@ -128,6 +157,7 @@ adminProblemsRouter.get('/:id', (req: Request, res: Response) => {
       starter_code, 
       test_harness_code, 
       COALESCE(is_published, 1) AS is_published, 
+      COALESCE(time_limit_enabled, 1) AS time_limit_enabled,
       created_at, 
       updated_at
     FROM problems
@@ -156,6 +186,12 @@ adminProblemsRouter.get('/:id', (req: Request, res: Response) => {
     test_harness_code: problem.test_harness_code,
     is_published: problem.is_published,
     isPublished: problem.is_published === 1,
+    time_limit_enabled: problem.time_limit_enabled !== 0,
+    effective_time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+      problem.time_limit_enabled !== 0,
+      policy.enabled
+    ),
+    extended_timeout_allowed: policy.enabled,
     created_at: problem.created_at,
     updated_at: problem.updated_at,
     test_cases: testCases,
@@ -176,6 +212,7 @@ adminProblemsRouter.post('/', (req: Request, res: Response) => {
     starter_code,
     test_harness_code,
     is_published,
+    time_limit_enabled,
     test_cases,
     source_custom_problem_id,
   } = req.body || {};
@@ -239,12 +276,19 @@ adminProblemsRouter.post('/', (req: Request, res: Response) => {
     return;
   }
 
+  if (time_limit_enabled !== undefined && parseBooleanFlag(time_limit_enabled) === null) {
+    res.status(400).json({ error: 'time_limit_enabled must be a boolean' });
+    return;
+  }
+
+  const parsedTimeLimit = parseBooleanFlag(time_limit_enabled);
+  const timeLimitVal = parsedTimeLimit === false ? 0 : 1;
   const publishedVal = is_published === 0 || is_published === false ? 0 : 1;
 
   const createTransaction = db.transaction(() => {
     const insertProblem = db.prepare(`
-      INSERT INTO problems (title, slug, difficulty, description_md, starter_code, test_harness_code, is_published, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+      INSERT INTO problems (title, slug, difficulty, description_md, starter_code, test_harness_code, is_published, time_limit_enabled, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
     `);
 
     const problemInfo = insertProblem.run(
@@ -254,7 +298,8 @@ adminProblemsRouter.post('/', (req: Request, res: Response) => {
       description_md.trim(),
       starter_code,
       test_harness_code,
-      publishedVal
+      publishedVal,
+      timeLimitVal
     );
 
     const problemId = Number(problemInfo.lastInsertRowid);
@@ -289,7 +334,12 @@ adminProblemsRouter.post('/', (req: Request, res: Response) => {
 
   try {
     const problemId = createTransaction();
-    res.status(201).json({ success: true, id: problemId, slug: normalizedSlug });
+    res.status(201).json({
+      success: true,
+      id: problemId,
+      slug: normalizedSlug,
+      time_limit_enabled: timeLimitVal === 1,
+    });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Database error';
     res.status(500).json({ error: message });
@@ -316,15 +366,26 @@ adminProblemsRouter.put('/:id', (req: Request, res: Response) => {
     starter_code,
     test_harness_code,
     is_published,
+    time_limit_enabled,
     test_cases,
   } = req.body || {};
 
   const db = getDb();
-  const existing = db.prepare('SELECT id FROM problems WHERE id = ?').get(id);
+  const existing = db.prepare(
+    'SELECT id, COALESCE(time_limit_enabled, 1) AS time_limit_enabled FROM problems WHERE id = ?'
+  ).get(id) as { id: number; time_limit_enabled: number } | undefined;
   if (!existing) {
     res.status(404).json({ error: 'Problem not found' });
     return;
   }
+
+  if (time_limit_enabled !== undefined && parseBooleanFlag(time_limit_enabled) === null) {
+    res.status(400).json({ error: 'time_limit_enabled must be a boolean' });
+    return;
+  }
+  const parsedTimeLimit = parseBooleanFlag(time_limit_enabled);
+  const timeLimitVal =
+    parsedTimeLimit !== null ? (parsedTimeLimit ? 1 : 0) : existing.time_limit_enabled;
 
   // Validation
   if (!title || typeof title !== 'string' || !title.trim()) {
@@ -395,6 +456,7 @@ adminProblemsRouter.put('/:id', (req: Request, res: Response) => {
         starter_code = ?,
         test_harness_code = ?,
         is_published = ?,
+        time_limit_enabled = ?,
         updated_at = datetime('now')
       WHERE id = ?
     `).run(
@@ -405,6 +467,7 @@ adminProblemsRouter.put('/:id', (req: Request, res: Response) => {
       starter_code,
       test_harness_code,
       publishedVal,
+      timeLimitVal,
       id
     );
 

@@ -343,9 +343,9 @@ public class Solution {
     expect(result.results[0].passed).toBe(true);
   });
 
-  // 12. Disabled time limit caps at max wait (2 minutes default, bounded across multiple test cases)
+  // 12. Disabled time limit caps at max wait (3 minutes default, bounded across multiple test cases)
   it('enforces max wait cap across multiple cases when disableTimeLimit is enabled', async () => {
-    expect(MAX_STANDALONE_TIMEOUT_MS).toBe(120000);
+    expect(MAX_STANDALONE_TIMEOUT_MS).toBe(180000);
 
     const infiniteLoopCode = `
 public class LoopForever {
@@ -375,10 +375,11 @@ describe('Database Schema & Migrations for Custom Problems', () => {
     // Run migrations first time
     runMigrations(db);
 
-    // Verify problems table has is_published and updated_at
+    // Verify problems table has is_published, time_limit_enabled, and updated_at
     const problemColumns = db.prepare('PRAGMA table_info(problems)').all() as Array<{ name: string }>;
     const colNames = problemColumns.map((c) => c.name);
     expect(colNames).toContain('is_published');
+    expect(colNames).toContain('time_limit_enabled');
     expect(colNames).toContain('updated_at');
 
     // Verify custom_problems table exists
@@ -393,6 +394,7 @@ describe('Database Schema & Migrations for Custom Problems', () => {
     expect(cpColNames).toContain('custom_test_cases_json');
     expect(cpColNames).toContain('test_cases_enabled');
     expect(cpColNames).toContain('time_limit_enabled');
+    expect(cpColNames).toContain('time_limit_locked_by_admin');
     expect(cpColNames).toContain('promoted_problem_id');
     expect(cpColNames).toContain('created_at');
     expect(cpColNames).toContain('updated_at');
@@ -425,6 +427,12 @@ describe('Database Schema & Migrations for Custom Problems', () => {
     expect(indexNames).toContain('idx_custom_problems_hash');
     expect(indexNames).toContain('idx_custom_problem_runs_cp');
     expect(indexNames).toContain('idx_custom_problem_runs_visitor');
+
+    // Verify app_settings defaults extended_timeout_enabled to '1'
+    const settingRow = db
+      .prepare("SELECT value FROM app_settings WHERE key = 'extended_timeout_enabled'")
+      .get() as { value: string } | undefined;
+    expect(settingRow?.value).toBe('1');
 
     // Run migrations second time to verify idempotency
     expect(() => runMigrations(db)).not.toThrow();

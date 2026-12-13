@@ -13,6 +13,7 @@ import {
   Code2,
   Layers,
   Terminal,
+  Lock,
 } from 'lucide-react';
 
 export const ProblemListPage: React.FC = () => {
@@ -21,15 +22,26 @@ export const ProblemListPage: React.FC = () => {
   const [search, setSearch] = useState<string>('');
   const [difficultyFilter, setDifficultyFilter] = useState<string>('ALL');
   const [launchWithTestCases, setLaunchWithTestCases] = useState<boolean>(true);
+  const [launchWithTimeLimit, setLaunchWithTimeLimit] = useState<boolean>(false);
+  const [extendedTimeoutAllowed, setExtendedTimeoutAllowed] = useState<boolean>(true);
 
   useEffect(() => {
     let isMounted = true;
     async function loadProblems() {
       try {
         setLoading(true);
-        const data = await api.getProblems();
+        const [data, runtimeConfig] = await Promise.all([
+          api.getProblems(),
+          api.getRuntimeConfig().catch(() => null),
+        ]);
         if (isMounted) {
           setProblems(data);
+          if (runtimeConfig) {
+            setExtendedTimeoutAllowed(runtimeConfig.extended_timeout_enabled);
+            if (!runtimeConfig.extended_timeout_enabled) {
+              setLaunchWithTimeLimit(true);
+            }
+          }
         }
       } catch (err) {
         console.error('Failed to load problems:', err);
@@ -167,8 +179,54 @@ export const ProblemListPage: React.FC = () => {
                 <span>No Test Cases</span>
               </button>
             </div>
+            {extendedTimeoutAllowed ? (
+              <div
+                role="group"
+                aria-label="Sandbox execution timeout"
+                className="inline-flex items-center gap-1 bg-slate-950/80 p-1 rounded-xl border border-slate-700/80 self-start sm:self-end"
+              >
+                <span className="text-[11px] font-medium text-slate-400 px-2 flex items-center gap-1">
+                  <Clock className="h-3 w-3 text-amber-400" />
+                  <span>Timeout:</span>
+                </span>
+                <button
+                  type="button"
+                  aria-pressed={!launchWithTimeLimit}
+                  onClick={() => setLaunchWithTimeLimit(false)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                    !launchWithTimeLimit
+                      ? 'bg-amber-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                  }`}
+                >
+                  3m Max (Default)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={launchWithTimeLimit}
+                  onClick={() => setLaunchWithTimeLimit(true)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all ${
+                    launchWithTimeLimit
+                      ? 'bg-sky-600 text-white shadow-sm'
+                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                  }`}
+                >
+                  3s Bound
+                </button>
+              </div>
+            ) : (
+              <div
+                className="inline-flex items-center gap-1.5 bg-slate-950/80 px-3 py-1.5 rounded-xl border border-slate-700/80 text-[11px] font-semibold text-slate-300 self-start sm:self-end"
+                title="Extended 3m timeout is currently disabled by admin"
+              >
+                <Lock className="h-3 w-3 text-slate-400" />
+                <span>Timeout: 3s Bound (Admin Enforced)</span>
+              </div>
+            )}
             <Link
-              to={launchWithTestCases ? '/custom?testCases=enabled' : '/custom?testCases=disabled'}
+              to={`/custom?testCases=${launchWithTestCases ? 'enabled' : 'disabled'}&timeLimit=${
+                !extendedTimeoutAllowed || launchWithTimeLimit ? 'enabled' : 'disabled'
+              }`}
               className="px-5 py-3 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-semibold text-sm shadow-lg shadow-sky-600/30 hover:shadow-sky-500/40 transition-all flex items-center justify-center gap-2 group"
             >
               <span>

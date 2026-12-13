@@ -40,8 +40,20 @@ export const ProblemWorkspacePage: React.FC = () => {
   // Execution state
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [elapsedRunSeconds, setElapsedRunSeconds] = useState<number>(0);
   const [executionResult, setExecutionResult] = useState<ExecutionResult | null>(null);
   const [isConsoleCollapsed, setIsConsoleCollapsed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isRunning && !isSubmitting) {
+      setElapsedRunSeconds(0);
+      return;
+    }
+    const interval = setInterval(() => {
+      setElapsedRunSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [isRunning, isSubmitting]);
 
   // Load problem details
   useEffect(() => {
@@ -243,6 +255,15 @@ export const ProblemWorkspacePage: React.FC = () => {
           >
             {problem.difficulty}
           </span>
+          {problem.time_limit_enabled === false && (
+            <span
+              className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-300 border border-amber-500/30"
+              title="Extended 3-minute (180s) max timeout enabled for this problem"
+            >
+              <Clock className="h-3 w-3 text-amber-400" />
+              <span>3m max</span>
+            </span>
+          )}
         </div>
 
         {/* Global Controls */}
@@ -450,6 +471,8 @@ export const ProblemWorkspacePage: React.FC = () => {
             <ConsoleOutput
               result={executionResult}
               isRunning={isRunning || isSubmitting}
+              elapsedSeconds={elapsedRunSeconds}
+              timeLimitEnabled={problem.time_limit_enabled !== false}
               isCollapsed={isConsoleCollapsed}
               onToggleCollapse={() => setIsConsoleCollapsed(!isConsoleCollapsed)}
             />

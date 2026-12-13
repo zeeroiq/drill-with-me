@@ -17,10 +17,12 @@ import {
 } from 'lucide-react';
 
 interface AdminCustomProblemsTabProps {
+  extendedTimeoutAllowed?: boolean;
   onDataChanged?: () => void;
 }
 
 export const AdminCustomProblemsTab: React.FC<AdminCustomProblemsTabProps> = ({
+  extendedTimeoutAllowed = true,
   onDataChanged,
 }) => {
   const [problems, setProblems] = useState<CustomProblemItem[]>([]);
@@ -287,8 +289,23 @@ export const AdminCustomProblemsTab: React.FC<AdminCustomProblemsTabProps> = ({
                       {/* Title & Statement snippet */}
                       <td className="py-3 px-4 max-w-md">
                         <div className="flex flex-col">
-                          <span className="font-bold text-slate-200 text-sm font-sans flex items-center gap-2 group-hover:text-purple-300 transition-colors">
-                            <span>{p.title || 'Untitled Practice Problem'}</span>
+                          <span className="font-bold text-slate-200 text-sm font-sans flex items-center gap-2">
+                            <span className="group-hover:text-purple-300 transition-colors">
+                              {p.title || 'Untitled Practice Problem'}
+                            </span>
+                            {extendedTimeoutAllowed && p.time_limit_enabled === false ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                                3m Max
+                              </span>
+                            ) : p.time_limit_locked_by_admin ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">
+                                3s Locked
+                              </span>
+                            ) : !extendedTimeoutAllowed ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-rose-500/10 text-rose-300 border border-rose-500/30">
+                                3s Global OFF
+                              </span>
+                            ) : null}
                           </span>
                           <span className="text-[11px] text-slate-400 font-sans truncate mt-0.5" title={p.problem_statement}>
                             {statementSnippet}
@@ -386,6 +403,10 @@ export const AdminCustomProblemsTab: React.FC<AdminCustomProblemsTabProps> = ({
           customProblemId={selectedCustomProblemId}
           onClose={() => setSelectedCustomProblemId(null)}
           onPromote={handlePromoteFromDetail}
+          onUpdated={() => {
+            loadCustomProblems();
+            onDataChanged?.();
+          }}
           onDeleted={() => {
             setSelectedCustomProblemId(null);
             loadCustomProblems();
@@ -398,6 +419,7 @@ export const AdminCustomProblemsTab: React.FC<AdminCustomProblemsTabProps> = ({
       {isEditorOpen && (
         <ProblemEditorModal
           initialData={editorInitialData}
+          extendedTimeoutAllowed={extendedTimeoutAllowed}
           onClose={() => setIsEditorOpen(false)}
           onSaved={() => {
             setIsEditorOpen(false);

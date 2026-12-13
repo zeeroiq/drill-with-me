@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { api, AdminOverview, Visitor } from '../api/client';
+import { api, AdminOverview, Visitor, AdminSettings } from '../api/client';
 import { VisitorDrilldownModal } from '../components/VisitorDrilldownModal';
 import { AdminProblemsTab } from '../components/admin/AdminProblemsTab';
 import { AdminCustomProblemsTab } from '../components/admin/AdminCustomProblemsTab';
@@ -25,6 +25,8 @@ import {
   Sparkles,
   LayoutDashboard,
   Trash2,
+  Clock,
+  Lock,
 } from 'lucide-react';
 
 interface AdminDashboardPageProps {
@@ -44,6 +46,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
 
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [visitors, setVisitors] = useState<Visitor[]>([]);
+  const [adminSettings, setAdminSettings] = useState<AdminSettings | null>(null);
+  const [togglingGlobalTimeout, setTogglingGlobalTimeout] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
 
@@ -69,13 +73,17 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
       if (showSpinner) setLoading(true);
       else setRefreshing(true);
 
-      const [overviewData, visitorsData] = await Promise.all([
+      const [overviewData, visitorsData, settingsData] = await Promise.all([
         api.getAdminOverview(),
         api.getAdminVisitors(),
+        api.getAdminSettings().catch(() => null),
       ]);
 
       setOverview(overviewData);
       setVisitors(visitorsData);
+      if (settingsData) {
+        setAdminSettings(settingsData);
+      }
     } catch (err) {
       console.error('Failed to load admin dashboard data:', err);
     } finally {
@@ -122,6 +130,24 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
       alert('Failed to delete visitor session.');
     } finally {
       setIsDeletingVisitor(false);
+    }
+  };
+
+  const handleToggleGlobalTimeout = async () => {
+    if (togglingGlobalTimeout || adminSettings?.lockedByEnv) return;
+    const currentEnabled = adminSettings?.enabled ?? true;
+    const nextEnabled = !currentEnabled;
+    try {
+      setTogglingGlobalTimeout(true);
+      const updated = await api.updateAdminSettings({
+        extended_timeout_enabled: nextEnabled,
+      });
+      setAdminSettings(updated);
+    } catch (err) {
+      console.error('Failed to update global extended timeout setting:', err);
+      alert('Failed to update global timeout setting.');
+    } finally {
+      setTogglingGlobalTimeout(false);
     }
   };
 
@@ -180,6 +206,8 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
 
   const totalCustomProblems = overview?.totalCustomProblems ?? stats.totalCustomProblems ?? 0;
   const totalCustomRuns = overview?.totalCustomRuns ?? stats.totalCustomRuns ?? 0;
+  const extendedTimeoutAllowed = adminSettings?.enabled ?? true;
+  const extendedTimeoutLockedByEnv = adminSettings?.lockedByEnv ?? false;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col pb-16">
@@ -208,6 +236,37 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
           </div>
 
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleGlobalTimeout}
+              disabled={togglingGlobalTimeout || extendedTimeoutLockedByEnv}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-colors flex items-center gap-1.5 ${
+                extendedTimeoutLockedByEnv
+                  ? 'bg-slate-900 text-slate-400 border-slate-700 cursor-not-allowed'
+                  : extendedTimeoutAllowed
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+                  : 'bg-rose-500/15 text-rose-300 border-rose-500/40 hover:bg-rose-500/25'
+              }`}
+              title={
+                extendedTimeoutLockedByEnv
+                  ? 'Disabled by server environment variable (EXTENDED_TIMEOUT_ENABLED / MAX_EXECUTION_TIMEOUT_MS)'
+                  : extendedTimeoutAllowed
+                  ? 'Extended 3m timeout is ON (anonymous custom problems default to 3m) — click to disable globally'
+                  : 'Extended 3m timeout is OFF globally (strict 3s bound enforced for all users & custom problems) — click to enable'
+              }
+            >
+              {extendedTimeoutLockedByEnv ? (
+                <Lock className="h-3.5 w-3.5" />
+              ) : (
+                <Clock className="h-3.5 w-3.5" />
+              )}
+              <span className="hidden sm:inline">
+                {extendedTimeoutAllowed ? '3m Timeout: ON' : '3m Timeout: OFF (3s)'}
+              </span>
+              <span className="sm:hidden">
+                {extendedTimeoutAllowed ? '3m ON' : '3s Only'}
+              </span>
+            </button>
             <button
               onClick={() => loadDashboardData(false)}
               disabled={refreshing}
@@ -366,6 +425,76 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
                   {totalCustomRuns.toLocaleString()} practice runs executed
                 </p>
               </div>
+            </div>
+
+            {/* Global Sandbox Timeout Control Card */}
+            <div
+              className={`p-5 rounded-2xl border shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+                extendedTimeoutAllowed
+                  ? 'bg-slate-900 border-slate-800'
+                  : 'bg-rose-950/20 border-rose-900/40'
+              }`}
+            >
+              <div className="space-y-1">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Clock
+                    className={`h-4 w-4 ${
+                      extendedTimeoutAllowed ? 'text-amber-400' : 'text-rose-400'
+                    }`}
+                  />
+                  <h3 className="text-sm font-bold text-white">
+                    Platform Extended Execution Timeout (3m Max)
+                  </h3>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      extendedTimeoutLockedByEnv
+                        ? 'bg-slate-800 text-slate-300 border-slate-700'
+                        : extendedTimeoutAllowed
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                        : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                    }`}
+                  >
+                    {extendedTimeoutLockedByEnv
+                      ? 'Disabled by Server Env'
+                      : extendedTimeoutAllowed
+                      ? 'Enabled (3m Custom Default)'
+                      : 'Disabled Globally (3s Bound Enforced)'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 max-w-3xl">
+                  {extendedTimeoutAllowed
+                    ? 'Anonymous custom problems default to 3 minutes (180s) max wait (switchable per session), while curated problems default to 3s unless enabled in the Problem Editor.'
+                    : 'Disabled from backend: all executions — including anonymous custom problems and curated problems — strictly enforce the 3s time limit bound.'}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={extendedTimeoutAllowed}
+                disabled={togglingGlobalTimeout || extendedTimeoutLockedByEnv}
+                onClick={handleToggleGlobalTimeout}
+                className={`px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-2 self-start sm:self-center flex-shrink-0 ${
+                  extendedTimeoutLockedByEnv
+                    ? 'bg-slate-900 text-slate-500 border-slate-800 cursor-not-allowed'
+                    : extendedTimeoutAllowed
+                    ? 'bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border-rose-500/40'
+                    : 'bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border-emerald-500/40'
+                }`}
+              >
+                {extendedTimeoutLockedByEnv ? (
+                  <>
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>Controlled by Env</span>
+                  </>
+                ) : togglingGlobalTimeout ? (
+                  <span>Updating...</span>
+                ) : extendedTimeoutAllowed ? (
+                  <span>Disable Globally (Enforce 3s)</span>
+                ) : (
+                  <span>Enable 3m Extended Timeout</span>
+                )}
+              </button>
             </div>
 
             {/* Problem Solve Stats Section */}
@@ -640,7 +769,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
         {/* ============================================================== */}
         {activeTab === 'problems' && (
           <div className="animate-in fade-in duration-150">
-            <AdminProblemsTab />
+            <AdminProblemsTab extendedTimeoutAllowed={extendedTimeoutAllowed} />
           </div>
         )}
 
@@ -649,7 +778,10 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
         {/* ============================================================== */}
         {activeTab === 'anonymous-problems' && (
           <div className="animate-in fade-in duration-150">
-            <AdminCustomProblemsTab onDataChanged={() => loadDashboardData(false)} />
+            <AdminCustomProblemsTab
+              extendedTimeoutAllowed={extendedTimeoutAllowed}
+              onDataChanged={() => loadDashboardData(false)}
+            />
           </div>
         )}
       </main>
@@ -714,6 +846,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
       {isPromotionEditorOpen && (
         <ProblemEditorModal
           initialData={promotionInitialData}
+          extendedTimeoutAllowed={extendedTimeoutAllowed}
           onClose={() => setIsPromotionEditorOpen(false)}
           onSaved={() => {
             setIsPromotionEditorOpen(false);

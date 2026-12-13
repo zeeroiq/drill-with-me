@@ -10,20 +10,24 @@ import {
   ArrowRight,
   FolderOpen,
   Clock,
+  Lock,
 } from 'lucide-react';
 
 interface CustomSandboxLauncherProps {
   recentProblems: CustomProblemItem[];
+  extendedTimeoutAllowed?: boolean;
   onLaunchMode: (withTestCases: boolean, withTimeLimit: boolean) => void;
   onSelectRecent: (id: string) => void;
 }
 
 export const CustomSandboxLauncher: React.FC<CustomSandboxLauncherProps> = ({
   recentProblems,
+  extendedTimeoutAllowed = true,
   onLaunchMode,
   onSelectRecent,
 }) => {
-  const [timeLimitEnabled, setTimeLimitEnabled] = useState<boolean>(true);
+  const [timeLimitEnabled, setTimeLimitEnabled] = useState<boolean>(!extendedTimeoutAllowed);
+  const effectiveTimeLimitEnabled = !extendedTimeoutAllowed || timeLimitEnabled;
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 md:py-14">
       <div className="mb-6">
@@ -53,39 +57,49 @@ export const CustomSandboxLauncher: React.FC<CustomSandboxLauncherProps> = ({
             <Clock className="h-3.5 w-3.5 text-sky-400" />
             <span>Execution Time Limit:</span>
           </span>
-          <div className="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800" role="group" aria-label="Execution time limit">
-            <button
-              type="button"
-              aria-pressed={timeLimitEnabled}
-              onClick={() => setTimeLimitEnabled(true)}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
-                timeLimitEnabled
-                  ? 'bg-sky-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+          {extendedTimeoutAllowed ? (
+            <div className="inline-flex bg-slate-950 p-0.5 rounded-lg border border-slate-800" role="group" aria-label="Execution time limit">
+              <button
+                type="button"
+                aria-pressed={!effectiveTimeLimitEnabled}
+                onClick={() => setTimeLimitEnabled(false)}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  !effectiveTimeLimitEnabled
+                    ? 'bg-amber-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                3m Max Wait (Default)
+              </button>
+              <button
+                type="button"
+                aria-pressed={effectiveTimeLimitEnabled}
+                onClick={() => setTimeLimitEnabled(true)}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
+                  effectiveTimeLimitEnabled
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                3s Bound
+              </button>
+            </div>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-950 text-slate-300 border border-slate-800"
+              title="Extended 3m timeout is disabled by admin"
             >
-              3s Bound (Default)
-            </button>
-            <button
-              type="button"
-              aria-pressed={!timeLimitEnabled}
-              onClick={() => setTimeLimitEnabled(false)}
-              className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors ${
-                !timeLimitEnabled
-                  ? 'bg-amber-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              Disabled (2m Max Wait)
-            </button>
-          </div>
+              <Lock className="h-3.5 w-3.5 text-slate-400" />
+              <span>3s Bound (Disabled by Admin)</span>
+            </span>
+          )}
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <button
           type="button"
-          onClick={() => onLaunchMode(true, timeLimitEnabled)}
+          onClick={() => onLaunchMode(true, effectiveTimeLimitEnabled)}
           className="text-left p-6 rounded-2xl bg-slate-900 border border-slate-800 hover:border-sky-500/50 transition-all group flex flex-col justify-between gap-6 focus:outline-none focus:ring-2 focus:ring-sky-500"
         >
           <div>
@@ -112,7 +126,7 @@ export const CustomSandboxLauncher: React.FC<CustomSandboxLauncherProps> = ({
 
         <button
           type="button"
-          onClick={() => onLaunchMode(false, timeLimitEnabled)}
+          onClick={() => onLaunchMode(false, effectiveTimeLimitEnabled)}
           className="text-left p-6 rounded-2xl bg-slate-900 border border-slate-800 hover:border-indigo-500/50 transition-all group flex flex-col justify-between gap-6 focus:outline-none focus:ring-2 focus:ring-indigo-500"
         >
           <div>
@@ -171,6 +185,17 @@ export const CustomSandboxLauncher: React.FC<CustomSandboxLauncherProps> = ({
                         }`}
                       >
                         {isTestsMode ? 'Test Cases' : 'Direct Run'}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold border ${
+                          extendedTimeoutAllowed && p.time_limit_enabled === false
+                            ? 'bg-amber-500/10 text-amber-300 border-amber-500/20'
+                            : 'bg-slate-800 text-slate-400 border-slate-700'
+                        }`}
+                      >
+                        {extendedTimeoutAllowed && p.time_limit_enabled === false
+                          ? '3m Max'
+                          : '3s Bound'}
                       </span>
                     </div>
                     <div className="text-[11px] text-slate-500 font-mono mt-0.5">

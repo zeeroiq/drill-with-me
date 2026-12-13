@@ -13,9 +13,16 @@ import {
   RefreshCw,
   Eye,
   EyeOff,
+  Clock,
 } from 'lucide-react';
 
-export const AdminProblemsTab: React.FC = () => {
+interface AdminProblemsTabProps {
+  extendedTimeoutAllowed?: boolean;
+}
+
+export const AdminProblemsTab: React.FC<AdminProblemsTabProps> = ({
+  extendedTimeoutAllowed = true,
+}) => {
   const [problems, setProblems] = useState<AdminProblemItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
@@ -57,6 +64,7 @@ export const AdminProblemsTab: React.FC = () => {
       slug: problem.slug,
       difficulty: problem.difficulty,
       is_published: problem.is_published,
+      time_limit_enabled: problem.time_limit_enabled,
     });
     setIsEditorOpen(true);
   };
@@ -195,6 +203,23 @@ export const AdminProblemsTab: React.FC = () => {
                         <div className="flex flex-col">
                           <span className="font-bold text-slate-200 text-sm font-sans flex items-center gap-2">
                             <span>{p.title}</span>
+                            {p.time_limit_enabled === false && (
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold border ${
+                                  extendedTimeoutAllowed
+                                    ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
+                                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                                }`}
+                                title={
+                                  extendedTimeoutAllowed
+                                    ? 'Extended 3-minute max timeout enabled'
+                                    : 'Extended 3-minute option saved, but globally disabled (3s enforced)'
+                                }
+                              >
+                                <Clock className="h-2.5 w-2.5" />
+                                <span>{extendedTimeoutAllowed ? '3m Max' : '3s Global OFF'}</span>
+                              </span>
+                            )}
                             {isPublished && (
                               <a
                                 href={`/problems/${p.slug}`}
@@ -309,6 +334,7 @@ export const AdminProblemsTab: React.FC = () => {
       {isEditorOpen && (
         <ProblemEditorModal
           initialData={editorInitialData}
+          extendedTimeoutAllowed={extendedTimeoutAllowed}
           onClose={() => setIsEditorOpen(false)}
           onSaved={() => {
             setIsEditorOpen(false);

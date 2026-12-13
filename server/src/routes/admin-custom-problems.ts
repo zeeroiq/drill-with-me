@@ -2,6 +2,11 @@ import { Router, type Request, type Response } from 'express';
 import { getDb } from '../db/index.js';
 import type { CustomProblem, CustomProblemRun, Visitor, Problem } from '../db/schema.js';
 import { requireAdmin } from '../middleware/auth.js';
+import {
+  parseBooleanFlag,
+  getExtendedTimeoutPolicy,
+  resolveEffectiveTimeLimitEnabled,
+} from '../utils/execution-options.js';
 import '../types.js';
 
 export const adminCustomProblemsRouter = Router();
@@ -63,6 +68,7 @@ adminCustomProblemsRouter.get('/', (req: Request, res: Response) => {
       cp.statement_hash,
       cp.test_cases_enabled,
       cp.time_limit_enabled,
+      COALESCE(cp.time_limit_locked_by_admin, 0) AS time_limit_locked_by_admin,
       cp.promoted_problem_id,
       cp.created_at,
       cp.updated_at,
@@ -73,6 +79,7 @@ adminCustomProblemsRouter.get('/', (req: Request, res: Response) => {
     ORDER BY ${orderBy}
   `;
 
+  const policy = getExtendedTimeoutPolicy(db);
   const rows = db.prepare(query).all(...params) as Array<{
     id: string;
     visitor_id: string;
@@ -81,6 +88,7 @@ adminCustomProblemsRouter.get('/', (req: Request, res: Response) => {
     statement_hash: string | null;
     test_cases_enabled: number;
     time_limit_enabled: number;
+    time_limit_locked_by_admin: number;
     promoted_problem_id: number | null;
     created_at: string;
     updated_at: string;
@@ -88,21 +96,30 @@ adminCustomProblemsRouter.get('/', (req: Request, res: Response) => {
     last_run_at: string | null;
   }>;
 
-  const result = rows.map((r) => ({
-    id: r.id,
-    title: r.title,
-    problem_statement: r.problem_statement,
-    statement_hash: r.statement_hash,
-    visitor_id: r.visitor_id,
-    run_count: r.run_count,
-    last_run_at: r.last_run_at,
-    created_at: r.created_at,
-    updated_at: r.updated_at,
-    test_cases_enabled: r.test_cases_enabled !== 0,
-    time_limit_enabled: r.time_limit_enabled !== 0,
-    promoted_problem_id: r.promoted_problem_id,
-    is_promoted: r.promoted_problem_id !== null,
-  }));
+  const result = rows.map((r) => {
+    const lockedByAdmin = r.time_limit_locked_by_admin === 1;
+    return {
+      id: r.id,
+      title: r.title,
+      problem_statement: r.problem_statement,
+      statement_hash: r.statement_hash,
+      visitor_id: r.visitor_id,
+      run_count: r.run_count,
+      last_run_at: r.last_run_at,
+      created_at: r.created_at,
+      updated_at: r.updated_at,
+      test_cases_enabled: r.test_cases_enabled !== 0,
+      time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+        r.time_limit_enabled !== 0,
+        policy.enabled,
+        lockedByAdmin
+      ),
+      extended_timeout_allowed: policy.enabled,
+      time_limit_locked_by_admin: lockedByAdmin,
+      promoted_problem_id: r.promoted_problem_id,
+      is_promoted: r.promoted_problem_id !== null,
+    };
+  });
 
   res.json(result);
 });
@@ -164,6 +181,9 @@ adminCustomProblemsRouter.get('/:id', (req: Request, res: Response) => {
     }
   }
 
+  const policy = getExtendedTimeoutPolicy(db);
+  const lockedByAdmin = problem.time_limit_locked_by_admin === 1;
+
   res.json({
     id: problem.id,
     visitor_id: problem.visitor_id,
@@ -174,7 +194,13 @@ adminCustomProblemsRouter.get('/:id', (req: Request, res: Response) => {
     custom_test_cases: customTestCases,
     customTestCases,
     test_cases_enabled: problem.test_cases_enabled !== 0,
-    time_limit_enabled: problem.time_limit_enabled !== 0,
+    time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+      problem.time_limit_enabled !== 0,
+      policy.enabled,
+      lockedByAdmin
+    ),
+    extended_timeout_allowed: policy.enabled,
+    time_limit_locked_by_admin: lockedByAdmin,
     promoted_problem_id: problem.promoted_problem_id,
     is_promoted: problem.promoted_problem_id !== null,
     created_at: problem.created_at,
@@ -218,6 +244,54 @@ adminCustomProblemsRouter.post('/cleanup', (_req: Request, res: Response) => {
     const message = err instanceof Error ? err.message : 'Database error';
     res.status(500).json({ error: message });
   }
+});
+
+/**
+ * PATCH /api/admin/custom-problems/:id
+ * Allows admin to toggle execution timeout policy (3s bound vs 3m extended) on an anonymous session.
+ */
+adminCustomProblemsRouter.patch('/:id', (req: Request, res: Response) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!id) {
+    res.status(400).json({ error: 'Custom problem ID is required' });
+    return;
+  }
+
+  const parsedTimeLimit = parseBooleanFlag(req.body?.time_limit_enabled);
+  if (parsedTimeLimit === null) {
+    res.status(400).json({ error: 'time_limit_enabled must be a boolean' });
+    return;
+  }
+
+  const db = getDb();
+  const existing = db.prepare('SELECT id FROM custom_problems WHERE id = ?').get(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Custom problem session not found' });
+    return;
+  }
+
+  const policy = getExtendedTimeoutPolicy(db);
+  const lockByAdmin = parsedTimeLimit ? 1 : 0;
+
+  db.prepare(`
+    UPDATE custom_problems
+    SET time_limit_enabled = ?,
+        time_limit_locked_by_admin = ?,
+        updated_at = datetime('now')
+    WHERE id = ?
+  `).run(parsedTimeLimit ? 1 : 0, lockByAdmin, id);
+
+  res.json({
+    success: true,
+    id,
+    time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+      parsedTimeLimit,
+      policy.enabled,
+      lockByAdmin === 1
+    ),
+    extended_timeout_allowed: policy.enabled,
+    time_limit_locked_by_admin: lockByAdmin === 1,
+  });
 });
 
 /**

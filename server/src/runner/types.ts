@@ -32,6 +32,8 @@ export interface ExecutionOptions {
   timeoutMs?: number;
   compileTimeoutMs?: number;
   maxOutputBytes?: number;
+  disableTimeLimit?: boolean;
+  maxTotalTimeoutMs?: number;
 }
 
 export interface SecurityCheckResult {

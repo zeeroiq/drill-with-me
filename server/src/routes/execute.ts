@@ -2,10 +2,48 @@ import { Router, type Request, type Response } from 'express';
 import { getDb } from '../db/index.js';
 import type { Problem } from '../db/schema.js';
 import { executeJava } from '../runner/executor.js';
-import { EXECUTION_TIMEOUT_MS, COMPILE_TIMEOUT_MS } from '../config.js';
+import type { ExecutionResult } from '../runner/types.js';
+import {
+  buildExecutionTimeoutOptions,
+  getExtendedTimeoutPolicy,
+  resolveEffectiveTimeLimitEnabled,
+} from '../utils/execution-options.js';
 import '../types.js';
 
 export const executeRouter = Router();
+
+function formatProblemExecutionResponse(
+  execResult: ExecutionResult,
+  timeLimitEnabled: boolean,
+  extendedTimeoutAllowed: boolean,
+  extra: Record<string, unknown> = {}
+) {
+  return {
+    ...extra,
+    verdict: execResult.verdict,
+    time_limit_enabled: timeLimitEnabled,
+    extended_timeout_allowed: extendedTimeoutAllowed,
+    passedCount: execResult.passedCount,
+    passed_count: execResult.passedCount,
+    totalCount: execResult.totalCount,
+    total_count: execResult.totalCount,
+    runtime_ms: execResult.runtime_ms,
+    testResults: execResult.results,
+    results: execResult.results,
+    test_cases: execResult.results.map((r) => ({
+      passed: r.passed,
+      input_display: r.input,
+      expected_output: r.expected,
+      actual_output: r.actual,
+      error: r.errorMessage,
+    })),
+    compileErrors: execResult.verdict === 'COMPILE_ERROR' ? execResult.errorOutput : undefined,
+    errorOutput: execResult.errorOutput,
+    error_output: execResult.errorOutput,
+    stdout: execResult.stdout,
+    stderr: execResult.stderr,
+  };
+}
 
 /**
  * POST /api/problems/:slug/run
@@ -29,34 +67,19 @@ executeRouter.post('/:slug/run', async (req: Request, res: Response) => {
   }
 
   try {
+    const policy = getExtendedTimeoutPolicy(db);
+    const timeLimitEnabled = resolveEffectiveTimeLimitEnabled(
+      problem.time_limit_enabled !== 0,
+      policy.enabled
+    );
     const execResult = await executeJava(code, problem.test_harness_code, {
       isSubmit: false,
-      timeoutMs: EXECUTION_TIMEOUT_MS,
-      compileTimeoutMs: COMPILE_TIMEOUT_MS,
+      ...buildExecutionTimeoutOptions(timeLimitEnabled, policy.enabled),
     });
 
-    res.json({
-      verdict: execResult.verdict,
-      passedCount: execResult.passedCount,
-      passed_count: execResult.passedCount,
-      totalCount: execResult.totalCount,
-      total_count: execResult.totalCount,
-      runtime_ms: execResult.runtime_ms,
-      testResults: execResult.results,
-      results: execResult.results,
-      test_cases: execResult.results.map((r) => ({
-        passed: r.passed,
-        input_display: r.input,
-        expected_output: r.expected,
-        actual_output: r.actual,
-        error: r.errorMessage,
-      })),
-      compileErrors: execResult.verdict === 'COMPILE_ERROR' ? execResult.errorOutput : undefined,
-      errorOutput: execResult.errorOutput,
-      error_output: execResult.errorOutput,
-      stdout: execResult.stdout,
-      stderr: execResult.stderr,
-    });
+    res.json(
+      formatProblemExecutionResponse(execResult, timeLimitEnabled, policy.enabled)
+    );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Execution error';
     res.status(500).json({ error: message, verdict: 'INTERNAL_ERROR' });
@@ -91,10 +114,14 @@ executeRouter.post('/:slug/submit', async (req: Request, res: Response) => {
   }
 
   try {
+    const policy = getExtendedTimeoutPolicy(db);
+    const timeLimitEnabled = resolveEffectiveTimeLimitEnabled(
+      problem.time_limit_enabled !== 0,
+      policy.enabled
+    );
     const execResult = await executeJava(code, problem.test_harness_code, {
       isSubmit: true,
-      timeoutMs: EXECUTION_TIMEOUT_MS,
-      compileTimeoutMs: COMPILE_TIMEOUT_MS,
+      ...buildExecutionTimeoutOptions(timeLimitEnabled, policy.enabled),
     });
 
     const insertSubmission = db.prepare(`
@@ -115,32 +142,14 @@ executeRouter.post('/:slug/submit', async (req: Request, res: Response) => {
 
     const submissionId = Number(info.lastInsertRowid);
 
-    res.json({
-      submission_id: submissionId,
-      submissionId: submissionId,
-      verdict: execResult.verdict,
-      isSolved: execResult.verdict === 'ACCEPTED',
-      solved: execResult.verdict === 'ACCEPTED',
-      passedCount: execResult.passedCount,
-      passed_count: execResult.passedCount,
-      totalCount: execResult.totalCount,
-      total_count: execResult.totalCount,
-      runtime_ms: execResult.runtime_ms,
-      testResults: execResult.results,
-      results: execResult.results,
-      test_cases: execResult.results.map((r) => ({
-        passed: r.passed,
-        input_display: r.input,
-        expected_output: r.expected,
-        actual_output: r.actual,
-        error: r.errorMessage,
-      })),
-      compileErrors: execResult.verdict === 'COMPILE_ERROR' ? execResult.errorOutput : undefined,
-      errorOutput: execResult.errorOutput,
-      error_output: execResult.errorOutput,
-      stdout: execResult.stdout,
-      stderr: execResult.stderr,
-    });
+    res.json(
+      formatProblemExecutionResponse(execResult, timeLimitEnabled, policy.enabled, {
+        submission_id: submissionId,
+        submissionId: submissionId,
+        isSolved: execResult.verdict === 'ACCEPTED',
+        solved: execResult.verdict === 'ACCEPTED',
+      })
+    );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Submission error';
     res.status(500).json({ error: message, verdict: 'INTERNAL_ERROR' });

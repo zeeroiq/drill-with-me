@@ -10,6 +10,12 @@ import {
 } from '../middleware/auth.js';
 import { adminProblemsRouter } from './admin-problems.js';
 import { adminCustomProblemsRouter } from './admin-custom-problems.js';
+import {
+  getExtendedTimeoutPolicy,
+  setExtendedTimeoutEnabled,
+  parseBooleanFlag,
+  resolveEffectiveTimeLimitEnabled,
+} from '../utils/execution-options.js';
 import type { PageVisit, CustomProblem } from '../db/schema.js';
 import '../types.js';
 
@@ -306,6 +312,7 @@ adminRouter.get('/visitors/:id', requireAdmin, (req: Request, res: Response) => 
     created_at: string;
   }>;
 
+  const policy = getExtendedTimeoutPolicy(db);
   const customProblems = db.prepare(`
     SELECT 
       cp.id,
@@ -315,6 +322,7 @@ adminRouter.get('/visitors/:id', requireAdmin, (req: Request, res: Response) => 
       cp.custom_test_cases_json,
       cp.test_cases_enabled,
       cp.time_limit_enabled,
+      COALESCE(cp.time_limit_locked_by_admin, 0) AS time_limit_locked_by_admin,
       cp.promoted_problem_id,
       cp.created_at,
       cp.updated_at,
@@ -331,6 +339,7 @@ adminRouter.get('/visitors/:id', requireAdmin, (req: Request, res: Response) => 
     } catch {
       testCases = [];
     }
+    const lockedByAdmin = cp.time_limit_locked_by_admin === 1;
     return {
       id: cp.id,
       title: cp.title,
@@ -339,7 +348,13 @@ adminRouter.get('/visitors/:id', requireAdmin, (req: Request, res: Response) => 
       custom_test_cases: testCases,
       customTestCases: testCases,
       test_cases_enabled: cp.test_cases_enabled !== 0,
-      time_limit_enabled: cp.time_limit_enabled !== 0,
+      time_limit_enabled: resolveEffectiveTimeLimitEnabled(
+        cp.time_limit_enabled !== 0,
+        policy.enabled,
+        lockedByAdmin
+      ),
+      extended_timeout_allowed: policy.enabled,
+      time_limit_locked_by_admin: lockedByAdmin,
       promoted_problem_id: cp.promoted_problem_id,
       is_promoted: cp.promoted_problem_id !== null,
       run_count: cp.run_count,
@@ -490,6 +505,37 @@ adminRouter.delete('/visitors/:id', requireAdmin, (req: Request, res: Response) 
     const message = err instanceof Error ? err.message : 'Database error';
     res.status(500).json({ error: message });
   }
+});
+
+/**
+ * GET /api/admin/settings
+ * Returns global sandbox timeout settings and whether server env locks extended timeout.
+ */
+adminRouter.get('/settings', requireAdmin, (_req: Request, res: Response) => {
+  const policy = getExtendedTimeoutPolicy(getDb());
+  res.json({
+    ...policy,
+    extended_timeout_enabled: policy.enabled,
+  });
+});
+
+/**
+ * PUT /api/admin/settings
+ * Enables or disables extended 3m execution timeout platform-wide (including anonymous custom problems).
+ */
+adminRouter.put('/settings', requireAdmin, (req: Request, res: Response) => {
+  const parsedEnabled = parseBooleanFlag(req.body?.extended_timeout_enabled);
+  if (parsedEnabled === null) {
+    res.status(400).json({ error: 'extended_timeout_enabled must be a boolean' });
+    return;
+  }
+
+  const policy = setExtendedTimeoutEnabled(parsedEnabled, getDb());
+  res.json({
+    success: true,
+    ...policy,
+    extended_timeout_enabled: policy.enabled,
+  });
 });
 
 export default adminRouter;

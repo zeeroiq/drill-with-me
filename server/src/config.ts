@@ -28,8 +28,8 @@ export const SESSION_SECRET: string =
   'drill-with-me-super-secret-key-change-in-prod';
 export const EXECUTION_TIMEOUT_MS: number = parseInt(process.env.EXECUTION_TIMEOUT_MS || '3000', 10);
 export const MAX_EXECUTION_TIMEOUT_MS: number = Math.min(
-  parseInt(process.env.MAX_EXECUTION_TIMEOUT_MS || '120000', 10),
-  120000
+  parseInt(process.env.MAX_EXECUTION_TIMEOUT_MS || '180000', 10),
+  180000
 );
 export const COMPILE_TIMEOUT_MS: number = parseInt(process.env.COMPILE_TIMEOUT_MS || '5000', 10);
 export const MAX_CONCURRENT_RUNS: number = parseInt(process.env.MAX_CONCURRENT_RUNS || '3', 10);

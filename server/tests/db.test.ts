@@ -16,6 +16,7 @@ describe('Configuration', () => {
     expect(config.ADMIN_USERNAME).toBe('admin');
     expect(config.SESSION_SECRET).toBe('drill-with-me-super-secret-key-change-in-prod');
     expect(config.EXECUTION_TIMEOUT_MS).toBe(3000);
+    expect(config.MAX_EXECUTION_TIMEOUT_MS).toBe(180000);
     expect(config.COMPILE_TIMEOUT_MS).toBe(5000);
     expect(config.MAX_CONCURRENT_RUNS).toBe(3);
     expect(config.SQLITE_DB_PATH).toBeDefined();
