@@ -734,4 +734,129 @@ public class Main {
     expect(adminDetail.runs[0].test_cases_enabled).toBe(false);
     expect(adminDetail.runs[0].total_count).toBeNull();
   });
+
+  it('10. Admin can delete individual custom problem sessions and clean empty unused drafts', async () => {
+    const admin = await createAdminClient();
+    const visitor = new TestClient();
+    await visitor.request('/api/problems');
+
+    // Create 1 empty untouched draft and 1 active problem with statement
+    const emptyRes = await visitor.request('/api/custom-problems', {
+      method: 'POST',
+      body: { title: 'Empty Draft', problem_statement: '' },
+    });
+    expect(emptyRes.status).toBe(201);
+    const { id: emptyId } = await emptyRes.json();
+
+    const activeRes = await visitor.request('/api/custom-problems', {
+      method: 'POST',
+      body: { title: 'Active Problem', problem_statement: 'Solve X' },
+    });
+    expect(activeRes.status).toBe(201);
+    const { id: activeId } = await activeRes.json();
+
+    // Unauthenticated delete must be rejected
+    const unauthDel = await visitor.request(`/api/admin/custom-problems/${emptyId}`, {
+      method: 'DELETE',
+    });
+    expect(unauthDel.status).toBe(401);
+
+    // Cleanup removes empty untouched draft but preserves active problem
+    const cleanupRes = await admin.request('/api/admin/custom-problems/cleanup', {
+      method: 'POST',
+    });
+    expect(cleanupRes.status).toBe(200);
+    const cleanupData = await cleanupRes.json();
+    expect(cleanupData.success).toBe(true);
+    expect(cleanupData.deletedCount).toBeGreaterThanOrEqual(1);
+
+    const checkEmptyRes = await admin.request(`/api/admin/custom-problems/${emptyId}`);
+    expect(checkEmptyRes.status).toBe(404);
+
+    const checkActiveRes = await admin.request(`/api/admin/custom-problems/${activeId}`);
+    expect(checkActiveRes.status).toBe(200);
+
+    // Individual delete removes the active custom problem session
+    const delActiveRes = await admin.request(`/api/admin/custom-problems/${activeId}`, {
+      method: 'DELETE',
+    });
+    expect(delActiveRes.status).toBe(200);
+    const delActiveData = await delActiveRes.json();
+    expect(delActiveData.success).toBe(true);
+    expect(delActiveData.deletedId).toBe(activeId);
+
+    const afterDelRes = await admin.request(`/api/admin/custom-problems/${activeId}`);
+    expect(afterDelRes.status).toBe(404);
+
+    // Deleting non-existent ID returns 404
+    const notFoundDel = await admin.request(`/api/admin/custom-problems/${activeId}`, {
+      method: 'DELETE',
+    });
+    expect(notFoundDel.status).toBe(404);
+  });
+
+  it('11. Admin can delete anonymous visitor sessions and clean unused bloated visitors', async () => {
+    const admin = await createAdminClient();
+
+    // Unused idle visitor (only visited /api/problems and created an empty draft with 0 runs)
+    const idleVisitor = new TestClient();
+    await idleVisitor.request('/api/problems');
+    const idleVisitorId = idleVisitor.cookies.get('visitor_id')!;
+    expect(idleVisitorId).toBeDefined();
+    await idleVisitor.request('/api/custom-problems', {
+      method: 'POST',
+      body: { title: 'Unused Session Draft', problem_statement: '' },
+    });
+
+    // Active visitor who submitted code to a problem
+    const activeVisitor = new TestClient();
+    await activeVisitor.request('/api/problems');
+    const activeVisitorId = activeVisitor.cookies.get('visitor_id')!;
+    expect(activeVisitorId).toBeDefined();
+    const submitRes = await activeVisitor.request('/api/problems/two-sum/submit', {
+      method: 'POST',
+      body: { code: 'class Solution { public int[] twoSum(int[] nums, int target) { return new int[]{0, 0}; } }' },
+    });
+    expect(submitRes.status).toBe(200);
+
+    // Unauthenticated delete is blocked
+    const unauthDel = await idleVisitor.request(`/api/admin/visitors/${idleVisitorId}`, {
+      method: 'DELETE',
+    });
+    expect(unauthDel.status).toBe(401);
+
+    // Cleanup removes idle visitor (and its empty draft/visits) but keeps active visitor
+    const cleanupRes = await admin.request('/api/admin/visitors/cleanup', {
+      method: 'POST',
+    });
+    expect(cleanupRes.status).toBe(200);
+    const cleanupData = await cleanupRes.json();
+    expect(cleanupData.success).toBe(true);
+    expect(cleanupData.deletedVisitors).toBeGreaterThanOrEqual(1);
+
+    const idleAfterCleanup = await admin.request(`/api/admin/visitors/${idleVisitorId}`);
+    expect(idleAfterCleanup.status).toBe(404);
+
+    const activeAfterCleanup = await admin.request(`/api/admin/visitors/${activeVisitorId}`);
+    expect(activeAfterCleanup.status).toBe(200);
+
+    // Individual delete removes the active visitor and its submissions/visits cleanly
+    const delActiveRes = await admin.request(`/api/admin/visitors/${activeVisitorId}`, {
+      method: 'DELETE',
+    });
+    expect(delActiveRes.status).toBe(200);
+    const delActiveData = await delActiveRes.json();
+    expect(delActiveData.success).toBe(true);
+    expect(delActiveData.deletedVisitors).toBe(1);
+    expect(delActiveData.deletedSubmissions).toBeGreaterThanOrEqual(1);
+
+    const activeAfterDelete = await admin.request(`/api/admin/visitors/${activeVisitorId}`);
+    expect(activeAfterDelete.status).toBe(404);
+
+    // Non-existent visitor returns 404
+    const notFoundRes = await admin.request(`/api/admin/visitors/${activeVisitorId}`, {
+      method: 'DELETE',
+    });
+    expect(notFoundRes.status).toBe(404);
+  });
 });

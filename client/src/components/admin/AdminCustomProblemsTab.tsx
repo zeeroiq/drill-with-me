@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api, CustomProblemItem } from '../../api/client';
 import { CustomProblemDetailModal } from './CustomProblemDetailModal';
 import { ProblemEditorModal, ProblemEditorInitialData } from './ProblemEditorModal';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { formatDate, formatRelativeTime } from '../../lib/utils';
 import {
   Sparkles,
@@ -12,17 +13,31 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 
-export const AdminCustomProblemsTab: React.FC = () => {
+interface AdminCustomProblemsTabProps {
+  onDataChanged?: () => void;
+}
+
+export const AdminCustomProblemsTab: React.FC<AdminCustomProblemsTabProps> = ({
+  onDataChanged,
+}) => {
   const [problems, setProblems] = useState<CustomProblemItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [filter, setFilter] = useState<'all' | 'unpromoted' | 'promoted'>('all');
+  const [includeEmpty, setIncludeEmpty] = useState<boolean>(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Selected for inspection modal
   const [selectedCustomProblemId, setSelectedCustomProblemId] = useState<string | null>(null);
+
+  // Delete / cleanup state
+  const [deletingProblem, setDeletingProblem] = useState<CustomProblemItem | null>(null);
+  const [isConfirmCleanupOpen, setIsConfirmCleanupOpen] = useState<boolean>(false);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
 
   // Promotion Editor Modal state
   const [editorInitialData, setEditorInitialData] = useState<ProblemEditorInitialData | null>(null);
@@ -34,6 +49,7 @@ export const AdminCustomProblemsTab: React.FC = () => {
       const data = await api.getAdminCustomProblems({
         search: search.trim() || undefined,
         filter: filter,
+        include_empty: includeEmpty,
       });
       setProblems(data);
     } catch (err) {
@@ -45,7 +61,7 @@ export const AdminCustomProblemsTab: React.FC = () => {
 
   useEffect(() => {
     loadCustomProblems();
-  }, [filter]);
+  }, [filter, includeEmpty]);
 
   // Debounced or on-submit search
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -70,6 +86,42 @@ export const AdminCustomProblemsTab: React.FC = () => {
     setIsEditorOpen(true);
   };
 
+  const handleDeleteConfirm = async () => {
+    if (!deletingProblem) return;
+    try {
+      setIsDeleting(true);
+      await api.deleteAdminCustomProblem(deletingProblem.id);
+      setProblems((prev) => prev.filter((p) => p.id !== deletingProblem.id));
+      setDeletingProblem(null);
+      onDataChanged?.();
+    } catch (err) {
+      console.error('Failed to delete custom problem session:', err);
+      alert('Failed to delete custom problem session.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
+  const handleCleanupConfirm = async () => {
+    try {
+      setIsDeleting(true);
+      const res = await api.cleanupUnusedCustomProblems();
+      setIsConfirmCleanupOpen(false);
+      setCleanupNotice(
+        res.deletedCount > 0
+          ? `Removed ${res.deletedCount} empty unused custom sandbox session${res.deletedCount === 1 ? '' : 's'}.`
+          : 'No empty unused custom sessions found.'
+      );
+      await loadCustomProblems();
+      onDataChanged?.();
+    } catch (err) {
+      console.error('Failed to clean empty custom sessions:', err);
+      alert('Failed to clean empty custom sessions.');
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header & Search Bar */}
@@ -87,7 +139,7 @@ export const AdminCustomProblemsTab: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {/* Filter Pills */}
           <div className="flex items-center bg-slate-900 border border-slate-800 p-1 rounded-xl">
             <button
@@ -123,6 +175,29 @@ export const AdminCustomProblemsTab: React.FC = () => {
           </div>
 
           <button
+            type="button"
+            onClick={() => setIncludeEmpty((prev) => !prev)}
+            className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors ${
+              includeEmpty
+                ? 'bg-slate-800 text-purple-300 border-purple-500/40'
+                : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+            }`}
+            title="Show untouched empty custom problem drafts with 0 runs"
+          >
+            {includeEmpty ? 'Showing Empty' : 'Include Empty'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsConfirmCleanupOpen(true)}
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-colors flex items-center gap-1.5"
+            title="Delete all empty custom sandbox sessions with no statement and 0 runs"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Clean Empty</span>
+          </button>
+
+          <button
             onClick={loadCustomProblems}
             disabled={loading}
             className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
@@ -132,6 +207,19 @@ export const AdminCustomProblemsTab: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {cleanupNotice && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-950/30 border border-emerald-900/40 flex items-center justify-between gap-3 text-xs text-emerald-300">
+          <span>{cleanupNotice}</span>
+          <button
+            type="button"
+            onClick={() => setCleanupNotice(null)}
+            className="text-emerald-400 hover:text-white font-semibold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Search Input */}
       <form onSubmit={handleSearchSubmit} className="relative w-full">
@@ -263,12 +351,25 @@ export const AdminCustomProblemsTab: React.FC = () => {
                         )}
                       </td>
 
-                      {/* Action */}
+                      {/* Actions */}
                       <td className="py-3 px-4 text-right">
-                        <span className="inline-flex items-center gap-1 text-[11px] text-purple-400 font-sans font-semibold group-hover:underline">
-                          <span>Inspect</span>
-                          <ExternalLink className="h-3 w-3" />
-                        </span>
+                        <div className="inline-flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-[11px] text-purple-400 font-sans font-semibold group-hover:underline">
+                            <span>Inspect</span>
+                            <ExternalLink className="h-3 w-3" />
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeletingProblem(p);
+                            }}
+                            className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition-colors"
+                            title="Delete custom problem session"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -285,6 +386,11 @@ export const AdminCustomProblemsTab: React.FC = () => {
           customProblemId={selectedCustomProblemId}
           onClose={() => setSelectedCustomProblemId(null)}
           onPromote={handlePromoteFromDetail}
+          onDeleted={() => {
+            setSelectedCustomProblemId(null);
+            loadCustomProblems();
+            onDataChanged?.();
+          }}
         />
       )}
 
@@ -296,7 +402,50 @@ export const AdminCustomProblemsTab: React.FC = () => {
           onSaved={() => {
             setIsEditorOpen(false);
             loadCustomProblems();
+            onDataChanged?.();
           }}
+        />
+      )}
+
+      {/* Delete Single Custom Problem Session Confirmation */}
+      {deletingProblem && (
+        <ConfirmDeleteModal
+          title="Delete Custom Problem Session"
+          confirmLabel="Delete Session"
+          isDeleting={isDeleting}
+          onCancel={() => setDeletingProblem(null)}
+          onConfirm={handleDeleteConfirm}
+          description={
+            <>
+              Delete custom sandbox session{' '}
+              <strong className="text-white">
+                "{deletingProblem.title || 'Untitled Practice Problem'}"
+              </strong>{' '}
+              and its {deletingProblem.run_count || 0} recorded run{deletingProblem.run_count === 1 ? '' : 's'}?
+              {deletingProblem.promoted_problem_id && (
+                <span className="block mt-1.5 text-slate-400">
+                  The promoted problem in the public catalog will not be affected.
+                </span>
+              )}
+            </>
+          }
+        />
+      )}
+
+      {/* Cleanup Empty Custom Problem Sessions Confirmation */}
+      {isConfirmCleanupOpen && (
+        <ConfirmDeleteModal
+          title="Clean Empty Sandbox Sessions"
+          confirmLabel="Clean Empty Sessions"
+          isDeleting={isDeleting}
+          onCancel={() => setIsConfirmCleanupOpen(false)}
+          onConfirm={handleCleanupConfirm}
+          description={
+            <>
+              Delete all unused custom sandbox sessions that have an empty problem statement,{' '}
+              <strong className="text-white">0 execution runs</strong>, and have not been promoted?
+            </>
+          }
         />
       )}
     </div>

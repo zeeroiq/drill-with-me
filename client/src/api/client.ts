@@ -135,6 +135,8 @@ export interface Visitor {
   attempted_count?: number;
   solvedCount?: number;
   solved_count?: number;
+  customProblemsCount?: number;
+  customRunsCount?: number;
 }
 
 export interface PageVisit {
@@ -413,6 +415,33 @@ export const api = {
     return request<VisitorDetailResponse>(`/admin/visitors/${visitorId}`);
   },
 
+  async deleteAdminVisitor(visitorId: string): Promise<{
+    success: boolean;
+    deletedId: string;
+    deletedVisitors: number;
+    deletedCustomProblems: number;
+    deletedCustomRuns: number;
+    deletedSubmissions: number;
+    deletedPageVisits: number;
+  }> {
+    return request(`/admin/visitors/${visitorId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async cleanupUnusedVisitors(): Promise<{
+    success: boolean;
+    deletedVisitors: number;
+    deletedCustomProblems: number;
+    deletedCustomRuns: number;
+    deletedSubmissions: number;
+    deletedPageVisits: number;
+  }> {
+    return request('/admin/visitors/cleanup', {
+      method: 'POST',
+    });
+  },
+
   // Admin Problem Management
   async getAdminProblems(): Promise<AdminProblemItem[]> {
     const data = await request<AdminProblemItem[]>('/admin/problems');
@@ -481,11 +510,13 @@ export const api = {
     search?: string;
     filter?: 'all' | 'unpromoted' | 'promoted';
     sort?: 'recent' | 'runs' | 'created';
+    include_empty?: boolean;
   }): Promise<CustomProblemItem[]> {
     const query = new URLSearchParams();
     if (params?.search) query.set('search', params.search);
     if (params?.filter) query.set('filter', params.filter);
     if (params?.sort) query.set('sort', params.sort);
+    if (params?.include_empty) query.set('include_empty', 'true');
     const qs = query.toString();
     const data = await request<CustomProblemItem[]>(`/admin/custom-problems${qs ? `?${qs}` : ''}`);
     return Array.isArray(data) ? data : [];
@@ -493,5 +524,24 @@ export const api = {
 
   async getAdminCustomProblem(id: string): Promise<CustomProblemDetail> {
     return request<CustomProblemDetail>(`/admin/custom-problems/${id}`);
+  },
+
+  async deleteAdminCustomProblem(id: string): Promise<{
+    success: boolean;
+    deletedId: string;
+    deletedRuns: number;
+  }> {
+    return request(`/admin/custom-problems/${id}`, {
+      method: 'DELETE',
+    });
+  },
+
+  async cleanupUnusedCustomProblems(): Promise<{
+    success: boolean;
+    deletedCount: number;
+  }> {
+    return request('/admin/custom-problems/cleanup', {
+      method: 'POST',
+    });
   },
 };

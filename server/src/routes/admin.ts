@@ -186,7 +186,9 @@ adminRouter.get('/visitors', requireAdmin, (req: Request, res: Response) => {
       v.last_seen_at,
       v.visit_count,
       (SELECT COUNT(*) FROM submissions s WHERE s.visitor_id = v.id) as attemptedCount,
-      (SELECT COUNT(DISTINCT s.problem_id) FROM submissions s WHERE s.visitor_id = v.id AND s.verdict = 'ACCEPTED') as solvedCount
+      (SELECT COUNT(DISTINCT s.problem_id) FROM submissions s WHERE s.visitor_id = v.id AND s.verdict = 'ACCEPTED') as solvedCount,
+      (SELECT COUNT(*) FROM custom_problems cp WHERE cp.visitor_id = v.id) as customProblemsCount,
+      (SELECT COUNT(*) FROM custom_problem_runs cpr WHERE cpr.visitor_id = v.id) as customRunsCount
     FROM visitors v
   `;
 
@@ -207,6 +209,8 @@ adminRouter.get('/visitors', requireAdmin, (req: Request, res: Response) => {
     visit_count: number;
     attemptedCount: number;
     solvedCount: number;
+    customProblemsCount: number;
+    customRunsCount: number;
   }>;
 
   const visitors = rows.map((v) => ({
@@ -220,6 +224,8 @@ adminRouter.get('/visitors', requireAdmin, (req: Request, res: Response) => {
     attempted_count: v.attemptedCount,
     solvedCount: v.solvedCount,
     solved_count: v.solvedCount,
+    customProblemsCount: v.customProblemsCount,
+    customRunsCount: v.customRunsCount,
   }));
 
   res.json(visitors);
@@ -242,7 +248,9 @@ adminRouter.get('/visitors/:id', requireAdmin, (req: Request, res: Response) => 
       v.last_seen_at,
       v.visit_count,
       (SELECT COUNT(*) FROM submissions s WHERE s.visitor_id = v.id) as attemptedCount,
-      (SELECT COUNT(DISTINCT s.problem_id) FROM submissions s WHERE s.visitor_id = v.id AND s.verdict = 'ACCEPTED') as solvedCount
+      (SELECT COUNT(DISTINCT s.problem_id) FROM submissions s WHERE s.visitor_id = v.id AND s.verdict = 'ACCEPTED') as solvedCount,
+      (SELECT COUNT(*) FROM custom_problems cp WHERE cp.visitor_id = v.id) as customProblemsCount,
+      (SELECT COUNT(*) FROM custom_problem_runs cpr WHERE cpr.visitor_id = v.id) as customRunsCount
     FROM visitors v
     WHERE v.id = ?
   `).get(id) as {
@@ -357,6 +365,129 @@ adminRouter.get('/visitors/:id', requireAdmin, (req: Request, res: Response) => 
     customProblems: formattedCustomProblems,
     custom_problems: formattedCustomProblems,
   });
+});
+
+function deleteVisitorsCascade(db: ReturnType<typeof getDb>, visitorIds: string[]) {
+  let deletedVisitors = 0;
+  let deletedCustomProblems = 0;
+  let deletedCustomRuns = 0;
+  let deletedSubmissions = 0;
+  let deletedPageVisits = 0;
+
+  const CHUNK_SIZE = 200;
+  for (let i = 0; i < visitorIds.length; i += CHUNK_SIZE) {
+    const chunk = visitorIds.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+
+    deletedCustomRuns += db
+      .prepare(
+        `DELETE FROM custom_problem_runs
+         WHERE visitor_id IN (${placeholders})
+            OR custom_problem_id IN (SELECT id FROM custom_problems WHERE visitor_id IN (${placeholders}))`
+      )
+      .run(...chunk, ...chunk).changes;
+
+    deletedCustomProblems += db
+      .prepare(`DELETE FROM custom_problems WHERE visitor_id IN (${placeholders})`)
+      .run(...chunk).changes;
+
+    deletedSubmissions += db
+      .prepare(`DELETE FROM submissions WHERE visitor_id IN (${placeholders})`)
+      .run(...chunk).changes;
+
+    deletedPageVisits += db
+      .prepare(`DELETE FROM page_visits WHERE visitor_id IN (${placeholders})`)
+      .run(...chunk).changes;
+
+    deletedVisitors += db
+      .prepare(`DELETE FROM visitors WHERE id IN (${placeholders})`)
+      .run(...chunk).changes;
+  }
+
+  return {
+    deletedVisitors,
+    deletedCustomProblems,
+    deletedCustomRuns,
+    deletedSubmissions,
+    deletedPageVisits,
+  };
+}
+
+/**
+ * POST /api/admin/visitors/cleanup
+ * Deletes unused visitor sessions (no submissions, no custom runs, and no written/promoted custom problems).
+ * Excludes the current admin request's own visitor cookie unless explicitly deleted via DELETE /visitors/:id.
+ */
+adminRouter.post('/visitors/cleanup', requireAdmin, (req: Request, res: Response) => {
+  const db = getDb();
+  const currentVisitorId = req.visitorId || '';
+
+  const runCleanup = db.transaction(() => {
+    const unusedRows = db
+      .prepare(
+        `SELECT v.id
+         FROM visitors v
+         WHERE v.id != ?
+           AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.visitor_id = v.id)
+           AND NOT EXISTS (SELECT 1 FROM custom_problem_runs cpr WHERE cpr.visitor_id = v.id)
+           AND NOT EXISTS (
+             SELECT 1 FROM custom_problems cp
+             WHERE cp.visitor_id = v.id
+               AND (TRIM(COALESCE(cp.problem_statement, '')) != '' OR cp.promoted_problem_id IS NOT NULL)
+           )`
+      )
+      .all(currentVisitorId) as Array<{ id: string }>;
+
+    const ids = unusedRows.map((r) => r.id);
+    if (ids.length === 0) {
+      return {
+        deletedVisitors: 0,
+        deletedCustomProblems: 0,
+        deletedCustomRuns: 0,
+        deletedSubmissions: 0,
+        deletedPageVisits: 0,
+      };
+    }
+
+    return deleteVisitorsCascade(db, ids);
+  });
+
+  try {
+    const summary = runCleanup();
+    res.json({ success: true, ...summary });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Database error';
+    res.status(500).json({ error: message });
+  }
+});
+
+/**
+ * DELETE /api/admin/visitors/:id
+ * Deletes an anonymous visitor session and all associated visits, submissions, and custom problems.
+ */
+adminRouter.delete('/visitors/:id', requireAdmin, (req: Request, res: Response) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!id) {
+    res.status(400).json({ error: 'Visitor ID is required' });
+    return;
+  }
+
+  const db = getDb();
+  const existing = db.prepare('SELECT id FROM visitors WHERE id = ?').get(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Visitor session not found' });
+    return;
+  }
+
+  const runDelete = db.transaction(() => deleteVisitorsCascade(db, [id]));
+
+  try {
+    const summary = runDelete();
+    res.json({ success: true, deletedId: id, ...summary });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Database error';
+    res.status(500).json({ error: message });
+  }
 });
 
 export default adminRouter;

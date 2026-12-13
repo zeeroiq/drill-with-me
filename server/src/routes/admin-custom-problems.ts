@@ -183,4 +183,70 @@ adminCustomProblemsRouter.get('/:id', (req: Request, res: Response) => {
   });
 });
 
+/**
+ * POST /api/admin/custom-problems/cleanup
+ * Deletes empty, unused custom problem sessions (no statement, no execution runs, not promoted).
+ */
+adminCustomProblemsRouter.post('/cleanup', (_req: Request, res: Response) => {
+  const db = getDb();
+
+  const runCleanup = db.transaction(() => {
+    const info = db
+      .prepare(
+        `DELETE FROM custom_problems
+         WHERE TRIM(COALESCE(problem_statement, '')) = ''
+           AND promoted_problem_id IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM custom_problem_runs cpr WHERE cpr.custom_problem_id = custom_problems.id
+           )`
+      )
+      .run();
+
+    return info.changes;
+  });
+
+  try {
+    const deletedCount = runCleanup();
+    res.json({ success: true, deletedCount });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Database error';
+    res.status(500).json({ error: message });
+  }
+});
+
+/**
+ * DELETE /api/admin/custom-problems/:id
+ * Deletes a single anonymous custom problem session and its run history.
+ */
+adminCustomProblemsRouter.delete('/:id', (req: Request, res: Response) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  if (!id) {
+    res.status(400).json({ error: 'Custom problem ID is required' });
+    return;
+  }
+
+  const db = getDb();
+  const existing = db.prepare('SELECT id FROM custom_problems WHERE id = ?').get(id);
+  if (!existing) {
+    res.status(404).json({ error: 'Custom problem session not found' });
+    return;
+  }
+
+  const runDelete = db.transaction(() => {
+    const deletedRuns = db
+      .prepare('DELETE FROM custom_problem_runs WHERE custom_problem_id = ?')
+      .run(id).changes;
+    db.prepare('DELETE FROM custom_problems WHERE id = ?').run(id);
+    return deletedRuns;
+  });
+
+  try {
+    const deletedRuns = runDelete();
+    res.json({ success: true, deletedId: id, deletedRuns });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Database error';
+    res.status(500).json({ error: message });
+  }
+});
+
 export default adminCustomProblemsRouter;

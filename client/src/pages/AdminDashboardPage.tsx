@@ -4,6 +4,7 @@ import { api, AdminOverview, Visitor } from '../api/client';
 import { VisitorDrilldownModal } from '../components/VisitorDrilldownModal';
 import { AdminProblemsTab } from '../components/admin/AdminProblemsTab';
 import { AdminCustomProblemsTab } from '../components/admin/AdminCustomProblemsTab';
+import { ConfirmDeleteModal } from '../components/admin/ConfirmDeleteModal';
 import { ProblemEditorModal, ProblemEditorInitialData } from '../components/admin/ProblemEditorModal';
 import { formatDate, formatRelativeTime } from '../lib/utils';
 import {
@@ -23,6 +24,7 @@ import {
   Percent,
   Sparkles,
   LayoutDashboard,
+  Trash2,
 } from 'lucide-react';
 
 interface AdminDashboardPageProps {
@@ -50,9 +52,13 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
   const [sortField, setSortField] = useState<'last_seen_at' | 'visit_count' | 'solved_count' | 'first_seen_at'>('last_seen_at');
   const [sortAsc, setSortAsc] = useState<boolean>(false);
 
-  // Selected visitor modal
+  // Selected visitor modal & delete states
   const [selectedVisitor, setSelectedVisitor] = useState<Visitor | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [deletingVisitor, setDeletingVisitor] = useState<Visitor | null>(null);
+  const [isConfirmCleanupOpen, setIsConfirmCleanupOpen] = useState<boolean>(false);
+  const [isDeletingVisitor, setIsDeletingVisitor] = useState<boolean>(false);
+  const [cleanupNotice, setCleanupNotice] = useState<string | null>(null);
 
   // Promotion modal state triggered from visitor modal
   const [promotionInitialData, setPromotionInitialData] = useState<ProblemEditorInitialData | null>(null);
@@ -100,6 +106,41 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
     } else {
       setSortField(field);
       setSortAsc(false);
+    }
+  };
+
+  const handleDeleteVisitorConfirm = async () => {
+    if (!deletingVisitor) return;
+    try {
+      setIsDeletingVisitor(true);
+      await api.deleteAdminVisitor(deletingVisitor.id);
+      setVisitors((prev) => prev.filter((v) => v.id !== deletingVisitor.id));
+      setDeletingVisitor(null);
+      await loadDashboardData(false);
+    } catch (err) {
+      console.error('Failed to delete visitor session:', err);
+      alert('Failed to delete visitor session.');
+    } finally {
+      setIsDeletingVisitor(false);
+    }
+  };
+
+  const handleCleanupUnusedVisitorsConfirm = async () => {
+    try {
+      setIsDeletingVisitor(true);
+      const result = await api.cleanupUnusedVisitors();
+      setIsConfirmCleanupOpen(false);
+      setCleanupNotice(
+        result.deletedVisitors > 0
+          ? `Cleaned ${result.deletedVisitors} unused visitor session${result.deletedVisitors === 1 ? '' : 's'} (${result.deletedPageVisits} page visits, ${result.deletedCustomProblems} empty custom drafts).`
+          : 'No unused visitor sessions needed cleanup.'
+      );
+      await loadDashboardData(false);
+    } catch (err) {
+      console.error('Failed to clean unused visitor sessions:', err);
+      alert('Failed to clean unused visitor sessions.');
+    } finally {
+      setIsDeletingVisitor(false);
     }
   };
 
@@ -411,18 +452,42 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
                 </p>
               </div>
 
-              {/* Table Search */}
-              <div className="relative w-full sm:w-72">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" />
-                <input
-                  type="text"
-                  placeholder="Search visitor ID, IP..."
-                  value={visitorSearch}
-                  onChange={(e) => setVisitorSearch(e.target.value)}
-                  className="w-full pl-9 pr-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-500"
-                />
+              {/* Table Search & Cleanup */}
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                <div className="relative w-full sm:w-72">
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" />
+                  <input
+                    type="text"
+                    placeholder="Search visitor ID, IP..."
+                    value={visitorSearch}
+                    onChange={(e) => setVisitorSearch(e.target.value)}
+                    className="w-full pl-9 pr-3 py-1.5 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder-slate-600 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsConfirmCleanupOpen(true)}
+                  className="px-3 py-1.5 rounded-xl text-xs font-semibold text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap"
+                  title="Remove bloated visitor sessions with no submissions or active custom problem work"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Clean Unused</span>
+                </button>
               </div>
             </div>
+
+            {cleanupNotice && (
+              <div className="px-4 sm:px-6 py-2.5 bg-emerald-950/30 border-b border-emerald-900/40 flex items-center justify-between gap-3 text-xs text-emerald-300">
+                <span>{cleanupNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setCleanupNotice(null)}
+                  className="text-emerald-400 hover:text-white font-semibold"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
             {/* Table Content */}
             <div className="overflow-x-auto">
@@ -459,7 +524,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
                         <ArrowUpDown className="h-3 w-3" />
                       </div>
                     </th>
-                    <th className="py-3 px-4 text-right">Details</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
 
@@ -540,12 +605,25 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
                             {formatRelativeTime(v.last_seen_at)}
                           </td>
 
-                          {/* Inspect action */}
+                          {/* Inspect & Delete actions */}
                           <td className="py-3 px-4 text-right">
-                            <span className="inline-flex items-center gap-1 text-[11px] text-sky-400 font-sans font-semibold group-hover:underline">
-                              <span>Inspect</span>
-                              <ExternalLink className="h-3 w-3" />
-                            </span>
+                            <div className="inline-flex items-center gap-2">
+                              <span className="inline-flex items-center gap-1 text-[11px] text-sky-400 font-sans font-semibold group-hover:underline">
+                                <span>Inspect</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </span>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeletingVisitor(v);
+                                }}
+                                className="p-1.5 text-slate-400 hover:text-rose-400 rounded-lg hover:bg-slate-800 transition-colors"
+                                title="Delete visitor session"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -571,7 +649,7 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
         {/* ============================================================== */}
         {activeTab === 'anonymous-problems' && (
           <div className="animate-in fade-in duration-150">
-            <AdminCustomProblemsTab />
+            <AdminCustomProblemsTab onDataChanged={() => loadDashboardData(false)} />
           </div>
         )}
       </main>
@@ -581,11 +659,54 @@ export const AdminDashboardPage: React.FC<AdminDashboardPageProps> = ({ onLogout
         <VisitorDrilldownModal
           visitor={selectedVisitor}
           onClose={() => setSelectedVisitor(null)}
+          onDeleteVisitor={(visitor) => {
+            setSelectedVisitor(null);
+            setDeletingVisitor(visitor);
+          }}
           onPromoteProblem={(initialData) => {
             setSelectedVisitor(null);
             setPromotionInitialData(initialData);
             setIsPromotionEditorOpen(true);
           }}
+        />
+      )}
+
+      {/* Delete Single Visitor Session Confirmation */}
+      {deletingVisitor && (
+        <ConfirmDeleteModal
+          title="Delete Visitor Session"
+          confirmLabel="Delete Session"
+          isDeleting={isDeletingVisitor}
+          onCancel={() => setDeletingVisitor(null)}
+          onConfirm={handleDeleteVisitorConfirm}
+          description={
+            <>
+              Delete anonymous visitor session{' '}
+              <strong className="text-white font-mono">
+                {deletingVisitor.id.slice(0, 8)}...{deletingVisitor.id.slice(-4)}
+              </strong>
+              ? This will permanently remove their {deletingVisitor.visit_count} page visits,{' '}
+              {deletingVisitor.attempted_count || 0} submissions, and any custom sandbox sessions.
+            </>
+          }
+        />
+      )}
+
+      {/* Cleanup Unused Visitor Sessions Confirmation */}
+      {isConfirmCleanupOpen && (
+        <ConfirmDeleteModal
+          title="Clean Unused Visitor Sessions"
+          confirmLabel="Clean Unused Sessions"
+          isDeleting={isDeletingVisitor}
+          onCancel={() => setIsConfirmCleanupOpen(false)}
+          onConfirm={handleCleanupUnusedVisitorsConfirm}
+          description={
+            <>
+              Remove all anonymous visitor sessions that have <strong className="text-white">0 code submissions</strong>,{' '}
+              <strong className="text-white">0 custom problem runs</strong>, and no written custom problem statements?
+              Their empty draft sessions and page hit logs will also be deleted.
+            </>
+          }
         />
       )}
 

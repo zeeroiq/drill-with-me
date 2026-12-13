@@ -27,18 +27,21 @@ import {
   Globe,
   Calendar,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 
 interface VisitorDrilldownModalProps {
   visitor: Visitor;
   onClose: () => void;
   onPromoteProblem?: (initialData: ProblemEditorInitialData) => void;
+  onDeleteVisitor?: (visitor: Visitor) => void;
 }
 
 export const VisitorDrilldownModal: React.FC<VisitorDrilldownModalProps> = ({
   visitor,
   onClose,
   onPromoteProblem,
+  onDeleteVisitor,
 }) => {
   const [activeTab, setActiveTab] = useState<'submissions' | 'custom' | 'visits'>('submissions');
   const [loading, setLoading] = useState<boolean>(true);
@@ -219,12 +222,25 @@ export const VisitorDrilldownModal: React.FC<VisitorDrilldownModalProps> = ({
             </div>
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onDeleteVisitor && (
+              <button
+                type="button"
+                onClick={() => onDeleteVisitor(visitor)}
+                className="px-3 py-1.5 text-xs font-semibold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-lg transition-colors flex items-center gap-1.5"
+                title="Delete this visitor session"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Delete Session</span>
+              </button>
+            )}
+            <button
+              onClick={onClose}
+              className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
         {/* Modal Sub-Header Tabs */}

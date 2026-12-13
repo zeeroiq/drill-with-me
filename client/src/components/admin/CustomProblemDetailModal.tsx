@@ -9,6 +9,7 @@ import { JavaEditor } from '../JavaEditor';
 import { MarkdownView } from '../MarkdownView';
 import { formatDate, formatRelativeTime } from '../../lib/utils';
 import { ProblemEditorInitialData } from './ProblemEditorModal';
+import { ConfirmDeleteModal } from './ConfirmDeleteModal';
 import { slugify } from '../../lib/utils';
 import {
   X,
@@ -25,24 +26,29 @@ import {
   User,
   History,
   FileText,
+  Trash2,
 } from 'lucide-react';
 
 interface CustomProblemDetailModalProps {
   customProblemId: string;
   onClose: () => void;
   onPromote: (initialData: ProblemEditorInitialData) => void;
+  onDeleted?: () => void;
 }
 
 export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> = ({
   customProblemId,
   onClose,
   onPromote,
+  onDeleted,
 }) => {
   const [loading, setLoading] = useState<boolean>(true);
   const [detail, setDetail] = useState<CustomProblemDetail | null>(null);
   const [activeTab, setActiveTab] = useState<'statement' | 'code' | 'testcases' | 'runs'>('statement');
   const [selectedRun, setSelectedRun] = useState<CustomProblemRunItem | null>(null);
   const [copiedId, setCopiedId] = useState<boolean>(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -125,6 +131,21 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
     };
 
     onPromote(initialData);
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!detail) return;
+    try {
+      setIsDeleting(true);
+      await api.deleteAdminCustomProblem(detail.id);
+      setShowDeleteConfirm(false);
+      onDeleted?.();
+    } catch (err) {
+      console.error('Failed to delete custom problem session:', err);
+      alert('Failed to delete custom problem session.');
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   const renderVerdictBadge = (verdict: Verdict) => {
@@ -228,7 +249,7 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
             <button
               onClick={handlePromoteClick}
               className="px-4 py-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-md shadow-emerald-600/20"
@@ -236,6 +257,17 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
               <Sparkles className="h-3.5 w-3.5" />
               <span>Promote to Public Problem</span>
             </button>
+            {detail && (
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(true)}
+                className="px-3 py-1.5 text-xs font-semibold text-rose-400 hover:text-rose-300 bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 rounded-xl transition-colors flex items-center gap-1.5"
+                title="Delete this custom problem session"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Delete</span>
+              </button>
+            )}
             <button
               onClick={onClose}
               className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
@@ -484,6 +516,25 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
           )}
         </div>
       </div>
+
+      {showDeleteConfirm && detail && (
+        <ConfirmDeleteModal
+          title="Delete Custom Problem Session"
+          confirmLabel="Delete Session"
+          isDeleting={isDeleting}
+          onCancel={() => setShowDeleteConfirm(false)}
+          onConfirm={handleDeleteConfirm}
+          description={
+            <>
+              Delete custom sandbox session{' '}
+              <strong className="text-white">
+                "{detail.title || 'Anonymous Custom Practice Problem'}"
+              </strong>{' '}
+              and all {runs.length} recorded run{runs.length === 1 ? '' : 's'}?
+            </>
+          }
+        />
+      )}
     </div>
   );
 };
