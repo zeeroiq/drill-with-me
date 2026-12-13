@@ -639,8 +639,8 @@ export const CustomProblemWorkspacePage: React.FC = () => {
   return (
     <div className="h-[calc(100vh-3.5rem)] flex flex-col overflow-hidden bg-slate-950 text-slate-100">
       {/* Top Navigation & Sub-header Bar */}
-      <div className="h-12 px-4 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between flex-shrink-0 z-30">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="h-12 px-3 sm:px-4 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between gap-2 flex-shrink-0 z-30">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Link
             to="/"
             className="text-xs text-slate-400 hover:text-slate-200 flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-800 transition-colors flex-shrink-0"
@@ -649,7 +649,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             <ChevronLeft className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Problems</span>
           </Link>
-          <span className="text-slate-700 flex-shrink-0">/</span>
+          <span className="text-slate-700 flex-shrink-0 hidden sm:inline">/</span>
 
           {/* Recent Problems Dropdown Menu */}
           <div className="relative flex-shrink-0" ref={recentDropdownRef}>
@@ -744,28 +744,12 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">New Problem</span>
           </button>
-
-          <button
-            type="button"
-            onClick={() => setShowStatementPane(!showStatementPane)}
-            className="p-1 text-slate-400 hover:text-slate-200 rounded hover:bg-slate-800 transition-colors flex-shrink-0 hidden lg:flex items-center gap-1 text-xs"
-            title={showStatementPane ? 'Hide problem statement pane' : 'Show problem statement pane'}
-          >
-            {showStatementPane ? (
-              <PanelLeftClose className="h-3.5 w-3.5" />
-            ) : (
-              <PanelLeftOpen className="h-3.5 w-3.5 text-sky-400" />
-            )}
-            <span className="hidden xl:inline">
-              {showStatementPane ? 'Hide Notes' : 'Show Notes'}
-            </span>
-          </button>
         </div>
 
         {/* Global Controls & Run Code Button */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 flex-shrink-0">
           {/* Auto-Save Indicator */}
-          <div className="hidden md:flex items-center gap-1.5 text-xs font-mono">
+          <div className="hidden xl:flex items-center gap-1.5 text-xs font-mono">
             {saveStatus === 'saved' && (
               <span className="flex items-center gap-1 text-slate-400">
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -791,13 +775,42 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             )}
           </div>
 
+          {/* Statement Panel Focus Toggle */}
+          <button
+            type="button"
+            aria-pressed={!showStatementPane}
+            onClick={() => setShowStatementPane((prev) => !prev)}
+            className={`px-2 sm:px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 flex-shrink-0 ${
+              !showStatementPane
+                ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/40 hover:bg-indigo-500/20'
+                : 'bg-slate-800/80 text-slate-300 border-slate-700/80 hover:bg-slate-800 hover:text-white'
+            }`}
+            title={
+              showStatementPane
+                ? 'Hide statement panel and center code editor for focused coding'
+                : 'Show problem statement panel'
+            }
+          >
+            {showStatementPane ? (
+              <PanelLeftClose className="h-3.5 w-3.5 text-slate-400" />
+            ) : (
+              <PanelLeftOpen className="h-3.5 w-3.5 text-indigo-400" />
+            )}
+            <span className="hidden md:inline">
+              {showStatementPane ? 'Hide Statement' : 'Show Statement'}
+            </span>
+            <span className="md:hidden">
+              {showStatementPane ? 'Focus' : 'Statement'}
+            </span>
+          </button>
+
           {/* Test Cases Option Toggle */}
           <button
             type="button"
             role="switch"
             aria-checked={testCasesEnabled}
             onClick={handleToggleTestCases}
-            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all flex items-center gap-2 ${
+            className={`px-2 sm:px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all flex items-center gap-1.5 sm:gap-2 flex-shrink-0 ${
               testCasesEnabled
                 ? 'bg-sky-500/15 text-sky-300 border-sky-500/40 hover:bg-sky-500/20'
                 : 'bg-slate-800/90 text-slate-300 border-slate-700 hover:bg-slate-800'
@@ -809,13 +822,13 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             }
           >
             <span
-              className={`w-7 h-4 rounded-full relative transition-colors flex items-center px-0.5 ${
+              className={`w-6 sm:w-7 h-4 rounded-full relative transition-colors flex items-center px-0.5 ${
                 testCasesEnabled ? 'bg-sky-500' : 'bg-slate-600'
               }`}
             >
               <span
                 className={`w-3 h-3 rounded-full bg-white shadow transition-transform ${
-                  testCasesEnabled ? 'translate-x-3' : 'translate-x-0'
+                  testCasesEnabled ? 'translate-x-2 sm:translate-x-3' : 'translate-x-0'
                 }`}
               />
             </span>
@@ -829,7 +842,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           {/* Reset Code */}
           <button
             onClick={handleResetCode}
-            className="p-1.5 sm:px-2.5 sm:py-1 text-xs font-medium text-slate-400 hover:text-slate-200 rounded hover:bg-slate-800 transition-colors flex items-center gap-1"
+            className="p-1.5 sm:px-2.5 sm:py-1 text-xs font-medium text-slate-400 hover:text-slate-200 rounded hover:bg-slate-800 transition-colors flex items-center gap-1 flex-shrink-0"
             title="Reset code to default starter Main template"
           >
             <RotateCcw className="h-3.5 w-3.5" />
@@ -840,7 +853,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           <button
             onClick={handleRunCode}
             disabled={isRunning}
-            className="px-4 py-1.5 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-semibold rounded-lg shadow-sm shadow-sky-600/30 transition-all flex items-center gap-1.5 disabled:opacity-50"
+            className="px-2.5 sm:px-4 py-1.5 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-semibold rounded-lg shadow-sm shadow-sky-600/30 transition-all flex items-center gap-1.5 disabled:opacity-50 flex-shrink-0"
             title={
               testCasesEnabled
                 ? 'Execute standalone Main against custom test cases (Ctrl+Enter)'
@@ -852,7 +865,8 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             ) : (
               <Play className="h-3.5 w-3.5 fill-white text-white" />
             )}
-            <span>Run Code</span>
+            <span className="hidden sm:inline">Run Code</span>
+            <span className="sm:hidden">Run</span>
             <span className="hidden lg:inline text-[10px] opacity-75 font-mono ml-0.5">
               (Ctrl+Enter)
             </span>
@@ -860,8 +874,14 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Split-Pane Layout */}
-      <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+      {/* Main Split-Pane / Centered Focus Layout */}
+      <div
+        className={`flex-1 min-h-0 overflow-hidden ${
+          showStatementPane
+            ? 'flex flex-col lg:flex-row'
+            : 'flex justify-center bg-[#0b0f19] sm:px-4 md:px-6 lg:px-8 sm:py-3'
+        }`}
+      >
         {/* ========================================================= */}
         {/* LEFT PANE: Editable Title & Markdown Problem Statement     */}
         {/* ========================================================= */}
@@ -874,9 +894,20 @@ export const CustomProblemWorkspacePage: React.FC = () => {
                 <Edit3 className="h-3 w-3 text-sky-400" />
                 Problem Title
               </span>
-              <span className="text-[10px] font-mono text-slate-500">
-                Custom Sandbox Session
-              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] font-mono text-slate-500 hidden sm:inline">
+                  Custom Sandbox Session
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowStatementPane(false)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
+                  title="Hide statement panel for centered focused coding"
+                >
+                  <PanelLeftClose className="h-3 w-3" />
+                  <span>Hide</span>
+                </button>
+              </div>
             </div>
             <input
               type="text"
@@ -954,22 +985,39 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         {/* ========================================================= */}
         <div
           className={`w-full flex flex-col bg-[#1e1e1e] min-h-0 ${
-            showStatementPane ? 'lg:w-1/2 h-1/2 lg:h-full' : 'flex-1 h-full'
+            showStatementPane
+              ? 'lg:w-1/2 h-1/2 lg:h-full'
+              : 'max-w-5xl h-full sm:rounded-xl sm:border sm:border-slate-800 sm:shadow-2xl overflow-hidden'
           }`}
         >
           {/* Editor Header Bar */}
-          <div className="h-9 px-4 bg-slate-900 border-b border-slate-800 flex items-center justify-between flex-shrink-0">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-400" />
-              <span className="text-xs font-mono font-semibold text-slate-300">
+          <div className="h-9 px-4 bg-slate-900 border-b border-slate-800 flex items-center justify-between gap-2 flex-shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 flex-shrink-0" />
+              <span className="text-xs font-mono font-semibold text-slate-300 flex-shrink-0">
                 Main.java
               </span>
-              <span className="text-[10px] font-mono text-sky-400 bg-sky-500/10 border border-sky-500/20 px-1.5 py-0.5 rounded">
+              <span className="text-[10px] font-mono text-sky-400 bg-sky-500/10 border border-sky-500/20 px-1.5 py-0.5 rounded flex-shrink-0">
                 Java (Standalone Main)
               </span>
+              {!showStatementPane && title.trim() && (
+                <span className="hidden md:inline-block text-xs text-slate-400 truncate pl-1 border-l border-slate-700/80">
+                  {title}
+                </span>
+              )}
             </div>
 
-            <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400">
+            <div className="flex items-center gap-3 text-[11px] font-mono text-slate-400 flex-shrink-0">
+              {!showStatementPane && (
+                <button
+                  type="button"
+                  onClick={() => setShowStatementPane(true)}
+                  className="hidden sm:inline-flex items-center gap-1 text-[11px] font-sans font-medium text-indigo-300 hover:text-indigo-200 px-2 py-0.5 rounded hover:bg-indigo-500/10 transition-colors"
+                >
+                  <PanelLeftOpen className="h-3 w-3" />
+                  <span>Show Statement</span>
+                </button>
+              )}
               <span className="hidden sm:inline text-slate-500">public class Main</span>
               <span>UTF-8 • Tab: 4</span>
             </div>
