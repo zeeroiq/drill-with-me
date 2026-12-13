@@ -4,6 +4,7 @@ import http from 'node:http';
 import { app } from '../src/index.js';
 import { initDb, closeDb } from '../src/db/index.js';
 import { resetCustomRunRateLimits } from '../src/routes/custom-problems.js';
+import { resetLoginRateLimits } from '../src/middleware/auth.js';
 
 interface ResponseData<T = any> {
   status: number;
@@ -115,13 +116,19 @@ class TestClient {
   }
 }
 
+let cachedAdminClient: TestClient | null = null;
+
 async function createAdminClient(): Promise<TestClient> {
+  if (cachedAdminClient) {
+    return cachedAdminClient;
+  }
   const client = new TestClient();
   const loginRes = await client.request('/api/admin/login', {
     method: 'POST',
     body: { username: 'admin', password: 'admin123' },
   });
   expect(loginRes.status).toBe(200);
+  cachedAdminClient = client;
   return client;
 }
 
@@ -155,6 +162,8 @@ class Solution {
 beforeAll(() => {
   initDb();
   resetCustomRunRateLimits();
+  resetLoginRateLimits();
+  cachedAdminClient = null;
 });
 
 afterAll(() => {
@@ -571,5 +580,158 @@ public class Main {
       });
       expect(delPromoted.status).toBe(200);
     }
+  });
+
+  it('9. Supports code-only mode (test_cases_enabled=false) and toggling test cases on/off', async () => {
+    const client = new TestClient();
+    await client.request('/api/problems');
+
+    // Create custom problem with test cases disabled
+    const createRes = await client.request('/api/custom-problems', {
+      method: 'POST',
+      body: {
+        title: 'Direct Run Experiment',
+        test_cases_enabled: false,
+      },
+    });
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    expect(created.id).toBeDefined();
+    expect(created.test_cases_enabled).toBe(false);
+
+    const directId = created.id;
+
+    // Fetch details and verify mode persisted
+    const detailRes = await client.request(`/api/custom-problems/${directId}`);
+    expect(detailRes.status).toBe(200);
+    const detail = await detailRes.json();
+    expect(detail.test_cases_enabled).toBe(false);
+    expect(detail.code).toContain('System.out.println');
+
+    // Run valid Java code directly without specifying test cases
+    const runValid = await client.request(`/api/custom-problems/${directId}/run`, {
+      method: 'POST',
+      body: {
+        code: `
+public class Main {
+    public static void main(String[] args) {
+        System.out.println("Line 1");
+        System.out.println("Line 2");
+    }
+}
+`,
+        test_cases_enabled: false,
+      },
+    });
+    expect(runValid.status).toBe(200);
+    const validData = await runValid.json();
+    expect(validData.verdict).toBe('EXECUTED');
+    expect(validData.test_cases_enabled).toBe(false);
+    expect(validData.stdout).toContain('Line 1');
+    expect(validData.stdout).toContain('Line 2');
+    expect(validData.results).toEqual([]);
+
+    // Run code with compile error -> COMPILE_ERROR with diagnostic
+    const runCompileErr = await client.request(`/api/custom-problems/${directId}/run`, {
+      method: 'POST',
+      body: {
+        code: `public class Main { public static void main(String[] args) { int x = ; } }`,
+        test_cases_enabled: false,
+      },
+    });
+    expect(runCompileErr.status).toBe(200);
+    const compileData = await runCompileErr.json();
+    expect(compileData.verdict).toBe('COMPILE_ERROR');
+    expect(compileData.error_output).toContain('error:');
+
+    // Run code with runtime error after printing -> RUNTIME_ERROR with partial stdout + stack trace
+    const runRuntimeErr = await client.request(`/api/custom-problems/${directId}/run`, {
+      method: 'POST',
+      body: {
+        code: `
+public class Main {
+    public static void main(String[] args) {
+        System.out.println("Partial output");
+        int[] arr = new int[1];
+        System.out.println(arr[5]);
+    }
+}
+`,
+        test_cases_enabled: false,
+      },
+    });
+    expect(runRuntimeErr.status).toBe(200);
+    const runtimeData = await runRuntimeErr.json();
+    expect(runtimeData.verdict).toBe('RUNTIME_ERROR');
+    expect(runtimeData.stdout).toContain('Partial output');
+    expect(runtimeData.stderr).toContain('ArrayIndexOutOfBoundsException');
+    expect(runtimeData.error_output).toContain('ArrayIndexOutOfBoundsException');
+
+    // Enabling test cases without specifying any test case returns 400
+    const runMissingCases = await client.request(`/api/custom-problems/${directId}/run`, {
+      method: 'POST',
+      body: {
+        code: `public class Main { public static void main(String[] args) { System.out.println("hi"); } }`,
+        test_cases_enabled: true,
+        custom_test_cases: [],
+      },
+    });
+    expect(runMissingCases.status).toBe(400);
+    const missingCasesErr = await runMissingCases.json();
+    expect(missingCasesErr.error).toContain('At least one test case is required');
+
+    // Specifying test cases when enabled runs and validates against them
+    const runWithCases = await client.request(`/api/custom-problems/${directId}/run`, {
+      method: 'POST',
+      body: {
+        code: `
+import java.util.Scanner;
+public class Main {
+    public static void main(String[] args) {
+        Scanner sc = new Scanner(System.in);
+        System.out.println(sc.nextInt() * 2);
+    }
+}
+`,
+        test_cases_enabled: true,
+        custom_test_cases: [{ stdin: '6\n', expected_output: '12' }],
+      },
+    });
+    expect(runWithCases.status).toBe(200);
+    const withCasesData = await runWithCases.json();
+    expect(withCasesData.verdict).toBe('PASSED');
+    expect(withCasesData.test_cases_enabled).toBe(true);
+    expect(withCasesData.passedCount).toBe(1);
+
+    // Disabling test cases again preserves saved test cases while bypassing them on execution
+    const runDisabledAgain = await client.request(`/api/custom-problems/${directId}/run`, {
+      method: 'POST',
+      body: {
+        code: `public class Main { public static void main(String[] args) { System.out.println("Direct again"); } }`,
+        test_cases_enabled: false,
+      },
+    });
+    expect(runDisabledAgain.status).toBe(200);
+    const disabledAgainData = await runDisabledAgain.json();
+    expect(disabledAgainData.verdict).toBe('EXECUTED');
+    expect(disabledAgainData.test_cases_enabled).toBe(false);
+    expect(disabledAgainData.stdout?.trim()).toBe('Direct again');
+
+    // Saved test cases are still preserved in DB when inspected
+    const afterDetailRes = await client.request(`/api/custom-problems/${directId}`);
+    const afterDetail = await afterDetailRes.json();
+    expect(afterDetail.test_cases_enabled).toBe(false);
+    expect(afterDetail.custom_test_cases).toHaveLength(1);
+    expect(afterDetail.custom_test_cases[0].stdin).toBe('6\n');
+
+    // Admin detail view reflects test_cases_enabled metadata on problem & runs
+    const admin = await createAdminClient();
+    const adminDetailRes = await admin.request(`/api/admin/custom-problems/${directId}`);
+    expect(adminDetailRes.status).toBe(200);
+    const adminDetail = await adminDetailRes.json();
+    expect(adminDetail.test_cases_enabled).toBe(false);
+    expect(adminDetail.runs.length).toBeGreaterThanOrEqual(5);
+    expect(adminDetail.runs[0].test_cases_enabled).toBe(false);
+    expect(adminDetail.runs[0].total_count).toBeNull();
   });
 });

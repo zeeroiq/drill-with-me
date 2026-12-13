@@ -44,11 +44,25 @@ function computeStatementHash(statement?: string | null): string | null {
   return crypto.createHash('sha256').update(trimmed).digest('hex');
 }
 
+function parseTestCasesEnabled(value: unknown): boolean | null {
+  if (typeof value === 'boolean') return value;
+  if (value === 1 || value === '1' || value === 'true') return true;
+  if (value === 0 || value === '0' || value === 'false') return false;
+  return null;
+}
+
 function validatePayload(body: {
   problem_statement?: unknown;
   code?: unknown;
   custom_test_cases?: unknown;
+  test_cases_enabled?: unknown;
 }): string | null {
+  if (
+    body.test_cases_enabled !== undefined &&
+    parseTestCasesEnabled(body.test_cases_enabled) === null
+  ) {
+    return 'test_cases_enabled must be a boolean';
+  }
   if (
     typeof body.problem_statement === 'string' &&
     Buffer.byteLength(body.problem_statement, 'utf8') > MAX_STATEMENT_BYTES
@@ -103,6 +117,16 @@ public class Main {
 }
 `;
 
+const DEFAULT_DIRECT_STARTER_CODE = `import java.util.*;
+
+public class Main {
+    public static void main(String[] args) {
+        // Write your Java code here and run to see output
+        System.out.println("Hello, Java 25!");
+    }
+}
+`;
+
 /**
  * POST /api/custom-problems
  * Creates a new custom problem tied to req.visitorId.
@@ -114,19 +138,32 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
     return;
   }
 
-  const { title, problem_statement, code, custom_test_cases } = req.body || {};
+  const { title, problem_statement, code, custom_test_cases, test_cases_enabled } = req.body || {};
 
-  const validationError = validatePayload({ problem_statement, code, custom_test_cases });
+  const validationError = validatePayload({
+    problem_statement,
+    code,
+    custom_test_cases,
+    test_cases_enabled,
+  });
   if (validationError) {
     res.status(400).json({ error: validationError });
     return;
   }
 
+  const testCasesEnabled =
+    test_cases_enabled !== undefined ? Boolean(parseTestCasesEnabled(test_cases_enabled)) : true;
+
   const id = uuidv4();
   const statementStr = typeof problem_statement === 'string' ? problem_statement : '';
   const statementHash = computeStatementHash(statementStr);
   const titleStr = typeof title === 'string' ? title.trim() : '';
-  const codeStr = typeof code === 'string' ? code : DEFAULT_STARTER_CODE;
+  const codeStr =
+    typeof code === 'string'
+      ? code
+      : testCasesEnabled
+      ? DEFAULT_STARTER_CODE
+      : DEFAULT_DIRECT_STARTER_CODE;
   const testCasesJson = Array.isArray(custom_test_cases)
     ? JSON.stringify(custom_test_cases)
     : '[]';
@@ -134,11 +171,20 @@ customProblemsRouter.post('/', (req: Request, res: Response) => {
   const db = getDb();
   db.prepare(`
     INSERT INTO custom_problems (
-      id, visitor_id, title, problem_statement, statement_hash, code, custom_test_cases_json, promoted_problem_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, datetime('now'), datetime('now'))
-  `).run(id, visitorId, titleStr, statementStr, statementHash, codeStr, testCasesJson);
+      id, visitor_id, title, problem_statement, statement_hash, code, custom_test_cases_json, test_cases_enabled, promoted_problem_id, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, datetime('now'), datetime('now'))
+  `).run(
+    id,
+    visitorId,
+    titleStr,
+    statementStr,
+    statementHash,
+    codeStr,
+    testCasesJson,
+    testCasesEnabled ? 1 : 0
+  );
 
-  res.status(201).json({ id });
+  res.status(201).json({ id, test_cases_enabled: testCasesEnabled });
 });
 
 /**
@@ -162,6 +208,7 @@ customProblemsRouter.get('/', (req: Request, res: Response) => {
       cp.statement_hash,
       cp.code,
       cp.custom_test_cases_json,
+      cp.test_cases_enabled,
       cp.promoted_problem_id,
       cp.created_at,
       cp.updated_at,
@@ -188,6 +235,7 @@ customProblemsRouter.get('/', (req: Request, res: Response) => {
       code: p.code,
       custom_test_cases: customTestCases,
       customTestCases,
+      test_cases_enabled: p.test_cases_enabled !== 0,
       promoted_problem_id: p.promoted_problem_id,
       is_promoted: p.promoted_problem_id !== null,
       created_at: p.created_at,
@@ -245,6 +293,7 @@ customProblemsRouter.get('/:id', (req: Request, res: Response) => {
       runtime_ms,
       output_summary,
       error_output,
+      test_cases_enabled,
       created_at
     FROM custom_problem_runs
     WHERE custom_problem_id = ?
@@ -261,11 +310,15 @@ customProblemsRouter.get('/:id', (req: Request, res: Response) => {
     code: problem.code,
     custom_test_cases: customTestCases,
     customTestCases,
+    test_cases_enabled: problem.test_cases_enabled !== 0,
     promoted_problem_id: problem.promoted_problem_id,
     is_promoted: problem.promoted_problem_id !== null,
     created_at: problem.created_at,
     updated_at: problem.updated_at,
-    runs,
+    runs: runs.map((r) => ({
+      ...r,
+      test_cases_enabled: r.test_cases_enabled !== 0,
+    })),
   });
 });
 
@@ -295,9 +348,14 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
     return;
   }
 
-  const { title, problem_statement, code, custom_test_cases } = req.body || {};
+  const { title, problem_statement, code, custom_test_cases, test_cases_enabled } = req.body || {};
 
-  const validationError = validatePayload({ problem_statement, code, custom_test_cases });
+  const validationError = validatePayload({
+    problem_statement,
+    code,
+    custom_test_cases,
+    test_cases_enabled,
+  });
   if (validationError) {
     res.status(400).json({ error: validationError });
     return;
@@ -310,6 +368,9 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
   const updatedTestCasesJson = Array.isArray(custom_test_cases)
     ? JSON.stringify(custom_test_cases)
     : problem.custom_test_cases_json;
+  const parsedEnabled = parseTestCasesEnabled(test_cases_enabled);
+  const updatedTestCasesEnabled =
+    parsedEnabled !== null ? (parsedEnabled ? 1 : 0) : problem.test_cases_enabled;
 
   db.prepare(`
     UPDATE custom_problems SET
@@ -318,9 +379,18 @@ customProblemsRouter.put('/:id', (req: Request, res: Response) => {
       statement_hash = ?,
       code = ?,
       custom_test_cases_json = ?,
+      test_cases_enabled = ?,
       updated_at = datetime('now')
     WHERE id = ?
-  `).run(updatedTitle, updatedStatement, updatedHash, updatedCode, updatedTestCasesJson, id);
+  `).run(
+    updatedTitle,
+    updatedStatement,
+    updatedHash,
+    updatedCode,
+    updatedTestCasesJson,
+    updatedTestCasesEnabled,
+    id
+  );
 
   res.json({ success: true });
 });
@@ -360,10 +430,15 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     return;
   }
 
-  const { title, problem_statement, code, custom_test_cases } = req.body || {};
+  const { title, problem_statement, code, custom_test_cases, test_cases_enabled } = req.body || {};
 
   // Validate any provided fields
-  const validationError = validatePayload({ problem_statement, code, custom_test_cases });
+  const validationError = validatePayload({
+    problem_statement,
+    code,
+    custom_test_cases,
+    test_cases_enabled,
+  });
   if (validationError) {
     res.status(400).json({ error: validationError });
     return;
@@ -374,13 +449,15 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     title !== undefined ||
     problem_statement !== undefined ||
     code !== undefined ||
-    custom_test_cases !== undefined;
+    custom_test_cases !== undefined ||
+    test_cases_enabled !== undefined;
 
   let currentTitle = problem.title;
   let currentStatement = problem.problem_statement;
   let currentHash = problem.statement_hash;
   let currentCode = problem.code;
   let currentTestCasesJson = problem.custom_test_cases_json;
+  let currentTestCasesEnabled = problem.test_cases_enabled !== 0;
 
   if (hasUpdates) {
     currentTitle = typeof title === 'string' ? title.trim() : problem.title;
@@ -390,6 +467,10 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     currentTestCasesJson = Array.isArray(custom_test_cases)
       ? JSON.stringify(custom_test_cases)
       : problem.custom_test_cases_json;
+    const parsedEnabled = parseTestCasesEnabled(test_cases_enabled);
+    if (parsedEnabled !== null) {
+      currentTestCasesEnabled = parsedEnabled;
+    }
 
     db.prepare(`
       UPDATE custom_problems SET
@@ -398,9 +479,18 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
         statement_hash = ?,
         code = ?,
         custom_test_cases_json = ?,
+        test_cases_enabled = ?,
         updated_at = datetime('now')
       WHERE id = ?
-    `).run(currentTitle, currentStatement, currentHash, currentCode, currentTestCasesJson, id);
+    `).run(
+      currentTitle,
+      currentStatement,
+      currentHash,
+      currentCode,
+      currentTestCasesJson,
+      currentTestCasesEnabled ? 1 : 0,
+      id
+    );
   }
 
   if (!currentCode || !currentCode.trim()) {
@@ -408,22 +498,40 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
     return;
   }
 
-  // Parse test cases
+  // Parse test cases only when test cases are enabled; otherwise run standalone directly
   let testCasesToRun: StandaloneTestCase[] = [];
-  try {
-    testCasesToRun = JSON.parse(currentTestCasesJson || '[]');
-  } catch {
-    testCasesToRun = [];
+  if (currentTestCasesEnabled) {
+    try {
+      testCasesToRun = JSON.parse(currentTestCasesJson || '[]');
+    } catch {
+      testCasesToRun = [];
+    }
+
+    if (!Array.isArray(testCasesToRun) || testCasesToRun.length === 0) {
+      res.status(400).json({
+        error: 'At least one test case is required when test cases are enabled',
+      });
+      return;
+    }
   }
 
   try {
-    const execResult = await executeStandaloneJava(currentCode, testCasesToRun);
-
-    const outputSummary = execResult.outputSummary || (
-      execResult.verdict === 'COMPILE_ERROR'
-        ? execResult.errorOutput
-        : `${execResult.passedCount}/${execResult.totalCount} passed (${execResult.runtime_ms}ms)`
+    const execResult = await executeStandaloneJava(
+      currentCode,
+      currentTestCasesEnabled ? testCasesToRun : []
     );
+
+    const rawStdout = execResult.stdout ?? execResult.results[0]?.stdout ?? '';
+    const rawStderr = execResult.stderr ?? execResult.results[0]?.stderr ?? '';
+
+    const outputSummary = currentTestCasesEnabled
+      ? execResult.outputSummary ||
+        (execResult.verdict === 'COMPILE_ERROR'
+          ? execResult.errorOutput
+          : `${execResult.passedCount}/${execResult.totalCount} passed (${execResult.runtime_ms}ms)`)
+      : execResult.verdict === 'EXECUTED'
+      ? `Program executed (${execResult.runtime_ms}ms)`
+      : execResult.errorOutput || `Execution stopped with ${execResult.verdict}`;
 
     // Record into custom_problem_runs
     const insertRun = db.prepare(`
@@ -437,8 +545,9 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
         runtime_ms,
         output_summary,
         error_output,
+        test_cases_enabled,
         created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
     `);
 
     insertRun.run(
@@ -446,22 +555,26 @@ customProblemsRouter.post('/:id/run', async (req: Request, res: Response) => {
       visitorId,
       currentCode,
       execResult.verdict,
-      execResult.passedCount,
-      execResult.totalCount,
+      currentTestCasesEnabled ? execResult.passedCount : null,
+      currentTestCasesEnabled ? execResult.totalCount : null,
       execResult.runtime_ms,
       outputSummary,
-      execResult.errorOutput || null
+      execResult.errorOutput || null,
+      currentTestCasesEnabled ? 1 : 0
     );
 
     res.json({
       verdict: execResult.verdict,
-      passedCount: execResult.passedCount,
-      passed_count: execResult.passedCount,
-      totalCount: execResult.totalCount,
-      total_count: execResult.totalCount,
+      test_cases_enabled: currentTestCasesEnabled,
+      passedCount: currentTestCasesEnabled ? execResult.passedCount : undefined,
+      passed_count: currentTestCasesEnabled ? execResult.passedCount : undefined,
+      totalCount: currentTestCasesEnabled ? execResult.totalCount : undefined,
+      total_count: currentTestCasesEnabled ? execResult.totalCount : undefined,
       runtime_ms: execResult.runtime_ms,
-      results: execResult.results,
-      testResults: execResult.results,
+      stdout: rawStdout,
+      stderr: rawStderr,
+      results: currentTestCasesEnabled ? execResult.results : [],
+      testResults: currentTestCasesEnabled ? execResult.results : [],
       outputSummary,
       output_summary: outputSummary,
       errorOutput: execResult.errorOutput,

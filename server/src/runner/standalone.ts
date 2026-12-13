@@ -62,6 +62,25 @@ export interface StandaloneExecutionResult {
   results: StandaloneTestCaseResult[];
   errorOutput?: string;
   outputSummary?: string;
+  stdout?: string;
+  stderr?: string;
+}
+
+/**
+ * Removes temporary directory path prefixes without trimming meaningful program whitespace.
+ */
+function stripTempDir(output: string, dir: string): string {
+  if (!output) return '';
+  let realDir = dir;
+  try {
+    realDir = fs.realpathSync(dir);
+  } catch {
+    // ignore
+  }
+  const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const r1 = new RegExp(escapeRegex(dir) + '[/\\\\]?', 'g');
+  const r2 = new RegExp(escapeRegex(realDir) + '[/\\\\]?', 'g');
+  return output.replace(r2, '').replace(r1, '');
 }
 
 /**
@@ -183,7 +202,7 @@ async function runSingleTestCase(
         signal,
         timedOut,
         outputLimitExceeded,
-        stdout: cleanPath(stdout, tempDir),
+        stdout: stripTempDir(stdout, tempDir),
         stderr: cleanPath(stderr, tempDir),
       });
     });
@@ -195,7 +214,7 @@ async function runSingleTestCase(
         signal: null,
         timedOut: false,
         outputLimitExceeded: false,
-        stdout: cleanPath(stdout, tempDir),
+        stdout: stripTempDir(stdout, tempDir),
         stderr: cleanPath(err.message, tempDir),
       });
     });
@@ -225,6 +244,8 @@ export async function executeStandaloneJavaRaw(
       results: [],
       errorOutput: safety.reason || 'Security violation: forbidden API or pattern detected',
       outputSummary: 'Execution blocked by security policy',
+      stdout: '',
+      stderr: '',
     };
   }
 
@@ -239,6 +260,8 @@ export async function executeStandaloneJavaRaw(
       results: [],
       errorOutput: 'Compilation error: No class declaration found in Java source code',
       outputSummary: 'Compilation failed: missing class declaration',
+      stdout: '',
+      stderr: '',
     };
   }
 
@@ -328,6 +351,8 @@ export async function executeStandaloneJavaRaw(
         results: [],
         errorOutput: err,
         outputSummary: 'Compilation failed',
+        stdout: cleanPath(compileResult.stdout, tempDir),
+        stderr: cleanPath(compileResult.stderr, tempDir),
       };
     }
 
@@ -471,6 +496,8 @@ export async function executeStandaloneJavaRaw(
       results,
       errorOutput,
       outputSummary,
+      stdout: results.length === 1 ? results[0].stdout : undefined,
+      stderr: results.length === 1 ? results[0].stderr : undefined,
     };
   } finally {
     // 7. Always clean temp dir

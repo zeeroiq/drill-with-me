@@ -145,6 +145,13 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
             Failed
           </span>
         );
+      case 'EXECUTED':
+        return (
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20">
+            <Terminal className="h-3 w-3" />
+            Executed
+          </span>
+        );
       case 'COMPILE_ERROR':
         return (
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-500/10 text-amber-400 border border-amber-500/20">
@@ -193,6 +200,11 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
                 ) : (
                   <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
                     Not Promoted
+                  </span>
+                )}
+                {detail?.test_cases_enabled === false && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
+                    Direct Run (No Test Cases)
                   </span>
                 )}
               </div>
@@ -337,7 +349,9 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
                 <div className="h-full overflow-y-auto max-w-4xl mx-auto space-y-3">
                   {testCases.length === 0 ? (
                     <div className="text-center py-16 text-slate-500 text-xs">
-                      No custom test cases were provided for this drill.
+                      {detail.test_cases_enabled === false
+                        ? 'Test cases were disabled for this session (direct code execution mode).'
+                        : 'No custom test cases were provided for this drill.'}
                     </div>
                   ) : (
                     testCases.map((tc, idx) => (
@@ -414,7 +428,9 @@ export const CustomProblemDetailModal: React.FC<CustomProblemDetailModalProps> =
                               </div>
                               <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
                                 <span>
-                                  {run.passed_count}/{run.total_count} tests ({run.runtime_ms}ms)
+                                  {run.test_cases_enabled === false || run.total_count === null
+                                    ? `Direct run (${run.runtime_ms}ms)`
+                                    : `${run.passed_count}/${run.total_count} tests (${run.runtime_ms}ms)`}
                                 </span>
                                 <span>{formatRelativeTime(run.created_at)}</span>
                               </div>

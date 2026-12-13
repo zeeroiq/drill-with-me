@@ -274,6 +274,36 @@ public class Greeter {
     expect(result.passedCount).toBe(1);
     expect(result.totalCount).toBe(1);
     expect(result.results[0].actualOutput).toBe('No input needed');
+    expect(result.stdout?.trim()).toBe('No input needed');
+  });
+
+  it('should preserve leading whitespace in top-level stdout and capture stderr on runtime error', async () => {
+    const formattedCode = `
+public class Pattern {
+    public static void main(String[] args) {
+        System.out.println("  *");
+        System.out.println(" ***");
+    }
+}
+`;
+    const formattedResult = await executeStandaloneJava(formattedCode, []);
+    expect(formattedResult.verdict).toBe('EXECUTED');
+    expect(formattedResult.stdout).toMatch(/^  \*/);
+
+    const crashAfterPrintCode = `
+public class CrashAfterPrint {
+    public static void main(String[] args) {
+        System.out.println("Before crash");
+        int x = 1 / 0;
+        System.out.println(x);
+    }
+}
+`;
+    const crashResult = await executeStandaloneJava(crashAfterPrintCode, []);
+    expect(crashResult.verdict).toBe('RUNTIME_ERROR');
+    expect(crashResult.stdout?.trim()).toBe('Before crash');
+    expect(crashResult.stderr).toContain('ArithmeticException');
+    expect(crashResult.errorOutput).toContain('ArithmeticException');
   });
 
   // 11. Dry run problem helper
@@ -337,6 +367,7 @@ describe('Database Schema & Migrations for Custom Problems', () => {
     expect(cpColNames).toContain('statement_hash');
     expect(cpColNames).toContain('code');
     expect(cpColNames).toContain('custom_test_cases_json');
+    expect(cpColNames).toContain('test_cases_enabled');
     expect(cpColNames).toContain('promoted_problem_id');
     expect(cpColNames).toContain('created_at');
     expect(cpColNames).toContain('updated_at');
@@ -354,6 +385,7 @@ describe('Database Schema & Migrations for Custom Problems', () => {
     expect(runColNames).toContain('runtime_ms');
     expect(runColNames).toContain('output_summary');
     expect(runColNames).toContain('error_output');
+    expect(runColNames).toContain('test_cases_enabled');
     expect(runColNames).toContain('created_at');
 
     // Verify indexes exist

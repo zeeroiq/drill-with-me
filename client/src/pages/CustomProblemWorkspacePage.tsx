@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   api,
   CustomTestCase,
@@ -9,6 +9,8 @@ import {
 } from '../api/client';
 import { MarkdownView } from '../components/MarkdownView';
 import { JavaEditor } from '../components/JavaEditor';
+import { CustomSandboxLauncher } from '../components/custom/CustomSandboxLauncher';
+import { DirectExecutionOutput } from '../components/custom/DirectExecutionOutput';
 import { formatRelativeTime } from '../lib/utils';
 import {
   Play,
@@ -32,6 +34,8 @@ import {
   ChevronUp,
   Cpu,
   Layers,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from 'lucide-react';
 
 const DEFAULT_STARTER_CODE = `import java.util.*;
@@ -40,10 +44,21 @@ import java.io.*;
 public class Main {
     public static void main(String[] args) {
         Scanner scanner = new Scanner(System.in);
-        // Read standard input and print output
+        // Write your solution here and print output
         if (scanner.hasNextLine()) {
             System.out.println(scanner.nextLine());
         }
+    }
+}
+`;
+
+const DEFAULT_DIRECT_STARTER_CODE = `import java.util.*;
+import java.io.*;
+
+public class Main {
+    public static void main(String[] args) {
+        // Write your Java code here and run to see output
+        System.out.println("Hello, Java 25!");
     }
 }
 `;
@@ -53,15 +68,34 @@ const DEFAULT_TEST_CASE: CustomTestCase = {
   expected_output: 'Hello Java 25',
 };
 
+const EMPTY_TEST_CASE: CustomTestCase = {
+  stdin: '',
+  expected_output: '',
+};
+
+function parseTestCasesQueryParam(searchParams: URLSearchParams): boolean | null {
+  const tcParam = searchParams.get('testCases')?.toLowerCase();
+  if (tcParam === 'enabled' || tcParam === 'true' || tcParam === '1') return true;
+  if (tcParam === 'disabled' || tcParam === 'false' || tcParam === '0') return false;
+
+  const modeParam = searchParams.get('mode')?.toLowerCase();
+  if (modeParam === 'testcases' || modeParam === 'tests') return true;
+  if (modeParam === 'direct' || modeParam === 'freerun' || modeParam === 'codeonly') return false;
+
+  return null;
+}
+
 export const CustomProblemWorkspacePage: React.FC = () => {
   const { id: routeId } = useParams<{ id?: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
   // Active problem ID (either route param or newly created)
   const [problemId, setProblemId] = useState<string | null>(routeId || null);
 
   // Loading and error states
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(Boolean(routeId));
+  const [isLaunching, setIsLaunching] = useState<boolean>(false);
   const [initError, setInitError] = useState<string | null>(null);
 
   // Problem form fields
@@ -69,13 +103,17 @@ export const CustomProblemWorkspacePage: React.FC = () => {
   const [problemStatement, setProblemStatement] = useState<string>('');
   const [code, setCode] = useState<string>(DEFAULT_STARTER_CODE);
   const [testCases, setTestCases] = useState<CustomTestCase[]>([DEFAULT_TEST_CASE]);
+  const [testCasesEnabled, setTestCasesEnabled] = useState<boolean>(true);
+  const [testCaseError, setTestCaseError] = useState<string | null>(null);
 
-  // Left pane tab: 'edit' or 'preview'
+  // Left pane state
   const [statementTab, setStatementTab] = useState<'edit' | 'preview'>('edit');
+  const [showStatementPane, setShowStatementPane] = useState<boolean>(true);
 
   // Auto-save state
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved' | 'error'>('saved');
   const isInitialLoadRef = useRef(true);
+  const autoLaunchKeyRef = useRef<string | null>(null);
   const saveTimeoutRef = useRef<NodeJS.Timeout | null>(null);
 
   // Recent problems list
@@ -117,57 +155,106 @@ export const CustomProblemWorkspacePage: React.FC = () => {
     }
   }, []);
 
+  // Launch a new custom problem session with the user's chosen test case mode
+  const launchNewSession = useCallback(
+    async (withTestCases: boolean) => {
+      try {
+        setIsLaunching(true);
+        setInitError(null);
+        isInitialLoadRef.current = true;
+        const starterCode = withTestCases ? DEFAULT_STARTER_CODE : DEFAULT_DIRECT_STARTER_CODE;
+        const starterCases = withTestCases ? [DEFAULT_TEST_CASE] : [];
+
+        const created = await api.createCustomProblem({
+          title: 'My Custom Problem',
+          problem_statement: '',
+          code: starterCode,
+          custom_test_cases: starterCases,
+          test_cases_enabled: withTestCases,
+        });
+
+        setProblemId(created.id);
+        setTitle('My Custom Problem');
+        setProblemStatement('');
+        setCode(starterCode);
+        setTestCases(starterCases);
+        setTestCasesEnabled(withTestCases);
+        setBottomTab(withTestCases ? 'testcases' : 'results');
+        setExecutionResult(null);
+        setTestCaseError(null);
+        setSaveStatus('saved');
+
+        navigate(`/custom/${created.id}`, { replace: true });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to initialize workspace';
+        setInitError(msg);
+      } finally {
+        setIsLaunching(false);
+      }
+    },
+    [navigate]
+  );
+
   // Load or initialize custom problem session
   useEffect(() => {
     let isMounted = true;
 
     async function initSession() {
       try {
-        setLoading(true);
         setInitError(null);
         isInitialLoadRef.current = true;
 
         if (routeId) {
-          // Load specific custom problem by id
+          autoLaunchKeyRef.current = null;
+          setLoading(true);
           const problem = await api.getCustomProblem(routeId);
           if (!isMounted) return;
 
-          setProblemId(problem.id);
-          setTitle(problem.title || 'Untitled Custom Problem');
-          setProblemStatement(problem.problem_statement || '');
-          setCode(problem.code || DEFAULT_STARTER_CODE);
-
-          const parsedCases =
+          const enabled = problem.test_cases_enabled ?? true;
+          const rawCases =
             problem.custom_test_cases && problem.custom_test_cases.length > 0
               ? problem.custom_test_cases
               : problem.testCases && problem.testCases.length > 0
               ? problem.testCases
-              : [DEFAULT_TEST_CASE];
+              : [];
+          const normalizedCases = enabled && rawCases.length === 0 ? [DEFAULT_TEST_CASE] : rawCases;
 
-          setTestCases(parsedCases);
+          setProblemId(problem.id);
+          setTitle(problem.title || 'Untitled Custom Problem');
+          setProblemStatement(problem.problem_statement || '');
+          setTestCasesEnabled(enabled);
+          setCode(problem.code || (enabled ? DEFAULT_STARTER_CODE : DEFAULT_DIRECT_STARTER_CODE));
+          setTestCases(normalizedCases);
           setActiveTestCaseIdx(0);
+          setBottomTab(enabled ? 'testcases' : 'results');
+          setExecutionResult(null);
+          setTestCaseError(null);
+          setSaveStatus('saved');
+
+          loadRecentProblems();
         } else {
-          // Route is /custom without id: create a new session
-          const created = await api.createCustomProblem({
-            title: 'My Custom Problem',
-            problem_statement: '',
-            code: DEFAULT_STARTER_CODE,
-            custom_test_cases: [DEFAULT_TEST_CASE],
-          });
-
-          if (!isMounted) return;
-          setProblemId(created.id);
-          setTitle('My Custom Problem');
-          setProblemStatement('');
-          setCode(DEFAULT_STARTER_CODE);
-          setTestCases([DEFAULT_TEST_CASE]);
-
-          // Replace URL to /custom/:id so user has persistent URL
-          navigate(`/custom/${created.id}`, { replace: true });
+          const optedTestCases = parseTestCasesQueryParam(searchParams);
+          if (optedTestCases !== null) {
+            const launchKey = searchParams.toString();
+            if (autoLaunchKeyRef.current === launchKey) {
+              return;
+            }
+            autoLaunchKeyRef.current = launchKey;
+            setLoading(true);
+            await launchNewSession(optedTestCases);
+            if (isMounted) {
+              loadRecentProblems();
+            }
+          } else {
+            autoLaunchKeyRef.current = null;
+            // Show the launch variation picker on /custom
+            setProblemId(null);
+            setExecutionResult(null);
+            setTestCaseError(null);
+            setLoading(false);
+            loadRecentProblems();
+          }
         }
-
-        // Load visitor's recent problem history
-        loadRecentProblems();
       } catch (err: unknown) {
         if (!isMounted) return;
         const msg = err instanceof Error ? err.message : 'Failed to initialize workspace';
@@ -191,7 +278,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         clearTimeout(saveTimeoutRef.current);
       }
     };
-  }, [routeId, navigate, loadRecentProblems]);
+  }, [routeId, searchParams, launchNewSession, loadRecentProblems]);
 
   // Debounced auto-save effect
   useEffect(() => {
@@ -213,6 +300,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           problem_statement: problemStatement,
           code,
           custom_test_cases: testCases,
+          test_cases_enabled: testCasesEnabled,
         });
         setSaveStatus('saved');
         // Refresh recent problem title in list
@@ -228,24 +316,30 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         clearTimeout(saveTimeoutRef.current);
       }
     };
-  }, [title, problemStatement, code, testCases, problemId, loadRecentProblems]);
+  }, [title, problemStatement, code, testCases, testCasesEnabled, problemId, loadRecentProblems]);
 
-  // Handle creating a new problem
-  const handleCreateNew = async () => {
-    try {
-      setIsRecentDropdownOpen(false);
-      setLoading(true);
-      const created = await api.createCustomProblem({
-        title: 'Untitled Custom Problem',
-        problem_statement: '',
-        code: DEFAULT_STARTER_CODE,
-        custom_test_cases: [DEFAULT_TEST_CASE],
-      });
-      navigate(`/custom/${created.id}`);
-    } catch (err) {
-      console.error('Failed to create new custom problem:', err);
-    } finally {
-      setLoading(false);
+  // Navigate to launcher to create a new problem with chosen mode
+  const handleCreateNew = () => {
+    setIsRecentDropdownOpen(false);
+    navigate('/custom');
+  };
+
+  // Toggle test case option inside active workspace
+  const handleToggleTestCases = () => {
+    const next = !testCasesEnabled;
+    setTestCasesEnabled(next);
+    setTestCaseError(null);
+    setExecutionResult(null);
+    setIsBottomCollapsed(false);
+
+    if (next) {
+      if (testCases.length === 0) {
+        setTestCases([EMPTY_TEST_CASE]);
+        setActiveTestCaseIdx(0);
+      }
+      setBottomTab('testcases');
+    } else {
+      setBottomTab('results');
     }
   };
 
@@ -256,7 +350,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         'Reset code to default standalone Main starter template? Current edits will be replaced.'
       )
     ) {
-      setCode(DEFAULT_STARTER_CODE);
+      setCode(testCasesEnabled ? DEFAULT_STARTER_CODE : DEFAULT_DIRECT_STARTER_CODE);
     }
   };
 
@@ -270,11 +364,12 @@ export const CustomProblemWorkspacePage: React.FC = () => {
     const updated = [...testCases, newCase];
     setTestCases(updated);
     setActiveTestCaseIdx(updated.length - 1);
+    setTestCaseError(null);
   };
 
   const handleDeleteTestCase = (idx: number) => {
     if (testCases.length <= 1) {
-      alert('At least one test case is required.');
+      setTestCaseError('At least one test case is required when test cases are enabled.');
       return;
     }
     const updated = testCases.filter((_, i) => i !== idx);
@@ -282,6 +377,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
     if (activeTestCaseIdx >= updated.length) {
       setActiveTestCaseIdx(Math.max(0, updated.length - 1));
     }
+    setTestCaseError(null);
   };
 
   const handleUpdateActiveTestCase = (field: 'stdin' | 'expected_output', value: string) => {
@@ -292,15 +388,26 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         [field]: value,
       };
       setTestCases(updated);
+      setTestCaseError(null);
     }
   };
 
-  // Run code against custom test cases
+  // Run code (against custom test cases when enabled, or direct output when disabled)
   const handleRunCode = async () => {
     if (!problemId || isRunning) return;
 
+    if (testCasesEnabled && testCases.length === 0) {
+      setTestCases([EMPTY_TEST_CASE]);
+      setActiveTestCaseIdx(0);
+      setBottomTab('testcases');
+      setIsBottomCollapsed(false);
+      setTestCaseError('Please specify at least one test case before running, or disable Test Cases.');
+      return;
+    }
+
     try {
       setIsRunning(true);
+      setTestCaseError(null);
       setIsBottomCollapsed(false);
       setBottomTab('results');
       setActiveResultIdx(0);
@@ -313,9 +420,10 @@ export const CustomProblemWorkspacePage: React.FC = () => {
 
       const res = await api.runCustomProblem(problemId, {
         code,
-        custom_test_cases: testCases,
+        custom_test_cases: testCasesEnabled ? testCases : undefined,
         title,
         problem_statement: problemStatement,
+        test_cases_enabled: testCasesEnabled,
       });
 
       setExecutionResult(res);
@@ -327,8 +435,9 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         verdict: 'INTERNAL_ERROR',
         runtime_ms: 0,
         passed_count: 0,
-        total_count: testCases.length,
+        total_count: testCasesEnabled ? testCases.length : 0,
         error_output: msg,
+        test_cases_enabled: testCasesEnabled,
       });
       setSaveStatus('error');
     } finally {
@@ -339,6 +448,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
   // Hotkey support: Ctrl+Enter / Cmd+Enter to run code
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!problemId) return;
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
         e.preventDefault();
         handleRunCode();
@@ -392,6 +502,20 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           <div className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-red-600/15 border border-red-600/30 text-red-500 font-bold text-xs uppercase tracking-wide">
             <Clock className="h-4 w-4" />
             <span>Time Limit Exceeded</span>
+          </div>
+        );
+      case 'OUTPUT_LIMIT_EXCEEDED':
+        return (
+          <div className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-rose-600/15 border border-rose-600/30 text-rose-400 font-bold text-xs uppercase tracking-wide">
+            <AlertTriangle className="h-4 w-4" />
+            <span>Output Limit Exceeded</span>
+          </div>
+        );
+      case 'SECURITY_VIOLATION':
+        return (
+          <div className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-rose-600/15 border border-rose-600/30 text-rose-400 font-bold text-xs uppercase tracking-wide">
+            <AlertTriangle className="h-4 w-4" />
+            <span>Security Violation</span>
           </div>
         );
       default:
@@ -453,7 +577,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
     );
   };
 
-  if (loading && !problemId) {
+  if (loading || isLaunching) {
     return (
       <div className="h-[calc(100vh-3.5rem)] flex flex-col items-center justify-center text-slate-400 gap-3 bg-[#0b0f19]">
         <Loader2 className="h-8 w-8 animate-spin text-sky-400" />
@@ -471,10 +595,16 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           <p className="text-sm text-slate-400 mb-6">{initError}</p>
           <div className="flex items-center justify-center gap-3">
             <button
-              onClick={handleCreateNew}
+              onClick={() => launchNewSession(true)}
               className="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium transition-colors"
             >
-              Create New Problem
+              Launch With Test Cases
+            </button>
+            <button
+              onClick={() => launchNewSession(false)}
+              className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium transition-colors"
+            >
+              Launch Code-Only
             </button>
             <Link
               to="/"
@@ -485,6 +615,17 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           </div>
         </div>
       </div>
+    );
+  }
+
+  // Launch variation selector view when navigating directly to /custom without a chosen mode
+  if (!problemId) {
+    return (
+      <CustomSandboxLauncher
+        recentProblems={recentProblems}
+        onLaunchMode={launchNewSession}
+        onSelectRecent={(id) => navigate(`/custom/${id}`)}
+      />
     );
   }
 
@@ -563,8 +704,19 @@ export const CustomProblemWorkspacePage: React.FC = () => {
                           }`}
                         >
                           <div className="truncate flex-1">
-                            <div className="font-semibold truncate">
-                              {p.title || 'Untitled Problem'}
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold truncate">
+                                {p.title || 'Untitled Problem'}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[9px] font-semibold flex-shrink-0 ${
+                                  p.test_cases_enabled !== false
+                                    ? 'bg-sky-500/10 text-sky-300'
+                                    : 'bg-indigo-500/10 text-indigo-300'
+                                }`}
+                              >
+                                {p.test_cases_enabled !== false ? 'Tests' : 'Direct'}
+                              </span>
                             </div>
                             <div className="text-[10px] text-slate-500 font-mono">
                               {formatRelativeTime(p.updated_at)}
@@ -592,12 +744,28 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden lg:inline">New Problem</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setShowStatementPane(!showStatementPane)}
+            className="p-1 text-slate-400 hover:text-slate-200 rounded hover:bg-slate-800 transition-colors flex-shrink-0 hidden lg:flex items-center gap-1 text-xs"
+            title={showStatementPane ? 'Hide problem statement pane' : 'Show problem statement pane'}
+          >
+            {showStatementPane ? (
+              <PanelLeftClose className="h-3.5 w-3.5" />
+            ) : (
+              <PanelLeftOpen className="h-3.5 w-3.5 text-sky-400" />
+            )}
+            <span className="hidden xl:inline">
+              {showStatementPane ? 'Hide Notes' : 'Show Notes'}
+            </span>
+          </button>
         </div>
 
         {/* Global Controls & Run Code Button */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           {/* Auto-Save Indicator */}
-          <div className="hidden sm:flex items-center gap-1.5 text-xs font-mono">
+          <div className="hidden md:flex items-center gap-1.5 text-xs font-mono">
             {saveStatus === 'saved' && (
               <span className="flex items-center gap-1 text-slate-400">
                 <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -613,7 +781,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             {saveStatus === 'unsaved' && (
               <span className="flex items-center gap-1 text-amber-400/90">
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-                <span className="text-[11px]">Unsaved changes</span>
+                <span className="text-[11px]">Unsaved</span>
               </span>
             )}
             {saveStatus === 'error' && (
@@ -622,6 +790,41 @@ export const CustomProblemWorkspacePage: React.FC = () => {
               </span>
             )}
           </div>
+
+          {/* Test Cases Option Toggle */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={testCasesEnabled}
+            onClick={handleToggleTestCases}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold border transition-all flex items-center gap-2 ${
+              testCasesEnabled
+                ? 'bg-sky-500/15 text-sky-300 border-sky-500/40 hover:bg-sky-500/20'
+                : 'bg-slate-800/90 text-slate-300 border-slate-700 hover:bg-slate-800'
+            }`}
+            title={
+              testCasesEnabled
+                ? 'Test cases enabled — click to disable and run code directly'
+                : 'Test cases disabled — click to enable and specify test cases'
+            }
+          >
+            <span
+              className={`w-7 h-4 rounded-full relative transition-colors flex items-center px-0.5 ${
+                testCasesEnabled ? 'bg-sky-500' : 'bg-slate-600'
+              }`}
+            >
+              <span
+                className={`w-3 h-3 rounded-full bg-white shadow transition-transform ${
+                  testCasesEnabled ? 'translate-x-3' : 'translate-x-0'
+                }`}
+              />
+            </span>
+            <span className="hidden sm:inline">Test Cases</span>
+            <span className="sm:hidden">Tests</span>
+            <span className="text-[10px] font-mono uppercase opacity-80">
+              {testCasesEnabled ? 'ON' : 'OFF'}
+            </span>
+          </button>
 
           {/* Reset Code */}
           <button
@@ -638,7 +841,11 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             onClick={handleRunCode}
             disabled={isRunning}
             className="px-4 py-1.5 bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white text-xs font-semibold rounded-lg shadow-sm shadow-sky-600/30 transition-all flex items-center gap-1.5 disabled:opacity-50"
-            title="Execute standalone Main against custom test cases (Ctrl+Enter)"
+            title={
+              testCasesEnabled
+                ? 'Execute standalone Main against custom test cases (Ctrl+Enter)'
+                : 'Compile & execute standalone Main directly (Ctrl+Enter)'
+            }
           >
             {isRunning ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
@@ -658,6 +865,7 @@ export const CustomProblemWorkspacePage: React.FC = () => {
         {/* ========================================================= */}
         {/* LEFT PANE: Editable Title & Markdown Problem Statement     */}
         {/* ========================================================= */}
+        {showStatementPane && (
         <div className="w-full lg:w-1/2 flex flex-col h-1/2 lg:h-full border-b lg:border-b-0 lg:border-r border-slate-800 bg-slate-900/30">
           {/* Left Pane Top Bar: Title Input */}
           <div className="p-3.5 border-b border-slate-800/80 bg-slate-900/70 flex flex-col gap-2 flex-shrink-0">
@@ -739,11 +947,16 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             )}
           </div>
         </div>
+        )}
 
         {/* ========================================================= */}
         {/* RIGHT PANE: Monaco Editor + Custom Cases & Results        */}
         {/* ========================================================= */}
-        <div className="w-full lg:w-1/2 flex flex-col h-1/2 lg:h-full bg-[#1e1e1e] min-h-0">
+        <div
+          className={`w-full flex flex-col bg-[#1e1e1e] min-h-0 ${
+            showStatementPane ? 'lg:w-1/2 h-1/2 lg:h-full' : 'flex-1 h-full'
+          }`}
+        >
           {/* Editor Header Bar */}
           <div className="h-9 px-4 bg-slate-900 border-b border-slate-800 flex items-center justify-between flex-shrink-0">
             <div className="flex items-center gap-2">
@@ -779,55 +992,94 @@ export const CustomProblemWorkspacePage: React.FC = () => {
           >
             {/* Bottom Panel Header Bar */}
             <div className="h-10 px-4 bg-slate-900/95 border-b border-slate-800 flex items-center justify-between flex-shrink-0">
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => {
-                    setBottomTab('testcases');
-                    setIsBottomCollapsed(false);
-                  }}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
-                    bottomTab === 'testcases' && !isBottomCollapsed
-                      ? 'bg-slate-800 text-sky-400'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Layers className="h-3.5 w-3.5" />
-                  <span>Custom Test Cases</span>
-                  <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-700/60 text-slate-300 font-mono">
-                    {testCases.length}/10
+              {testCasesEnabled ? (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      setBottomTab('testcases');
+                      setIsBottomCollapsed(false);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+                      bottomTab === 'testcases' && !isBottomCollapsed
+                        ? 'bg-slate-800 text-sky-400'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Layers className="h-3.5 w-3.5" />
+                    <span>Custom Test Cases</span>
+                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-slate-700/60 text-slate-300 font-mono">
+                      {testCases.length}/10
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setBottomTab('results');
+                      setIsBottomCollapsed(false);
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
+                      bottomTab === 'results' && !isBottomCollapsed
+                        ? 'bg-slate-800 text-sky-400'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    <span>Execution Results</span>
+                    {executionResult && (
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          executionResult.verdict === 'PASSED'
+                            ? 'bg-emerald-400'
+                            : executionResult.verdict === 'EXECUTED'
+                            ? 'bg-sky-400'
+                            : executionResult.verdict === 'COMPILE_ERROR'
+                            ? 'bg-amber-400'
+                            : 'bg-rose-500'
+                        }`}
+                      />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <button
+                    onClick={() => {
+                      setBottomTab('results');
+                      setIsBottomCollapsed(false);
+                    }}
+                    className="px-2.5 py-1 text-xs font-semibold rounded-md bg-slate-800 text-indigo-300 flex items-center gap-1.5"
+                  >
+                    <Terminal className="h-3.5 w-3.5" />
+                    <span>Program Output &amp; Errors</span>
+                    {executionResult && (
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          executionResult.verdict === 'EXECUTED'
+                            ? 'bg-emerald-400'
+                            : executionResult.verdict === 'COMPILE_ERROR'
+                            ? 'bg-amber-400'
+                            : 'bg-rose-500'
+                        }`}
+                      />
+                    )}
+                  </button>
+                  <span className="hidden sm:inline text-[11px] text-slate-500 font-mono truncate">
+                    Test cases disabled
                   </span>
-                </button>
-
-                <button
-                  onClick={() => {
-                    setBottomTab('results');
-                    setIsBottomCollapsed(false);
-                  }}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 ${
-                    bottomTab === 'results' && !isBottomCollapsed
-                      ? 'bg-slate-800 text-sky-400'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  <Terminal className="h-3.5 w-3.5" />
-                  <span>Execution Results</span>
-                  {executionResult && (
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        executionResult.verdict === 'PASSED'
-                          ? 'bg-emerald-400'
-                          : executionResult.verdict === 'EXECUTED'
-                          ? 'bg-sky-400'
-                          : executionResult.verdict === 'COMPILE_ERROR'
-                          ? 'bg-amber-400'
-                          : 'bg-rose-500'
-                      }`}
-                    />
-                  )}
-                </button>
-              </div>
+                </div>
+              )}
 
               <div className="flex items-center gap-2">
+                {!testCasesEnabled && (
+                  <button
+                    type="button"
+                    onClick={handleToggleTestCases}
+                    className="text-[11px] font-medium text-sky-400 hover:text-sky-300 px-2 py-0.5 rounded hover:bg-sky-500/10 transition-colors hidden sm:inline-flex items-center gap-1"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Enable Test Cases</span>
+                  </button>
+                )}
                 {executionResult && !isBottomCollapsed && (
                   <span className="text-[11px] font-mono text-slate-400 mr-2 hidden sm:inline">
                     {executionResult.runtime_ms} ms
@@ -851,10 +1103,16 @@ export const CustomProblemWorkspacePage: React.FC = () => {
             {!isBottomCollapsed && (
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
                 {/* ---------------------------------------------------- */}
-                {/* TAB 1: CUSTOM TEST CASES                              */}
+                {/* TAB 1: CUSTOM TEST CASES (Only when enabled)          */}
                 {/* ---------------------------------------------------- */}
-                {bottomTab === 'testcases' && (
+                {testCasesEnabled && bottomTab === 'testcases' && (
                   <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+                    {testCaseError && (
+                      <div className="px-4 py-2 bg-amber-950/40 border-b border-amber-800/50 text-amber-300 text-xs flex items-center gap-2">
+                        <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
+                        <span>{testCaseError}</span>
+                      </div>
+                    )}
                     {/* Test Case Sub-tabs Selector */}
                     <div className="flex items-center gap-1 px-4 py-2 border-b border-slate-800/80 bg-slate-900/50 flex-shrink-0 overflow-x-auto">
                       {testCases.map((_, idx) => {
@@ -946,9 +1204,9 @@ export const CustomProblemWorkspacePage: React.FC = () => {
                 )}
 
                 {/* ---------------------------------------------------- */}
-                {/* TAB 2: EXECUTION RESULTS                              */}
+                {/* TAB 2: EXECUTION RESULTS / DIRECT OUTPUT             */}
                 {/* ---------------------------------------------------- */}
-                {bottomTab === 'results' && (
+                {(bottomTab === 'results' || !testCasesEnabled) && (
                   <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
                     {/* Running State */}
                     {isRunning && (
@@ -964,12 +1222,25 @@ export const CustomProblemWorkspacePage: React.FC = () => {
                     {!isRunning && !executionResult && (
                       <div className="flex-1 flex flex-col items-center justify-center p-6 text-slate-500 text-xs text-center font-mono gap-2">
                         <Code2 className="h-8 w-8 text-slate-600" />
-                        <span>Click "Run Code" or press Ctrl+Enter to test your Java program.</span>
+                        <span>
+                          {testCasesEnabled
+                            ? 'Click "Run Code" or press Ctrl+Enter to test your Java program.'
+                            : 'Test cases disabled — click "Run Code" or press Ctrl+Enter to view program output or errors.'}
+                        </span>
                       </div>
                     )}
 
-                    {/* Results Rendered */}
-                    {!isRunning && executionResult && (
+                    {/* Direct Execution Output (Test Cases Disabled) */}
+                    {!isRunning && executionResult && !testCasesEnabled && (
+                      <DirectExecutionOutput
+                        executionResult={executionResult}
+                        rawResults={rawResults}
+                        renderVerdictBadge={renderVerdictBadge}
+                      />
+                    )}
+
+                    {/* Test-Case Results Rendered (Test Cases Enabled) */}
+                    {!isRunning && executionResult && testCasesEnabled && (
                       <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
                         {/* Verdict Banner */}
                         <div className="p-3 bg-slate-900/60 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 flex-shrink-0">

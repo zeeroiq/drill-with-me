@@ -77,6 +77,7 @@ export interface ExecutionResult {
   errorOutput?: string;
   submission_id?: number;
   isSolved?: boolean;
+  test_cases_enabled?: boolean;
 }
 
 export interface Submission {
@@ -168,6 +169,7 @@ export interface CustomProblemItem {
   custom_test_cases_json?: string;
   custom_test_cases?: CustomTestCase[];
   customTestCases?: CustomTestCase[];
+  test_cases_enabled?: boolean;
   promoted_problem_id: number | null;
   promoted_slug?: string | null;
   is_promoted?: boolean;
@@ -193,11 +195,12 @@ export interface CustomProblemRunItem {
   visitor_id: string;
   code: string;
   verdict: Verdict;
-  passed_count: number;
-  total_count: number;
+  passed_count: number | null;
+  total_count: number | null;
   runtime_ms: number;
-  output_summary?: string;
-  error_output?: string;
+  output_summary?: string | null;
+  error_output?: string | null;
+  test_cases_enabled?: boolean;
   created_at: string;
 }
 
@@ -314,8 +317,9 @@ export const api = {
     problem_statement?: string;
     code?: string;
     custom_test_cases?: CustomTestCase[];
-  }): Promise<{ id: string }> {
-    return request<{ id: string }>('/custom-problems', {
+    test_cases_enabled?: boolean;
+  }): Promise<{ id: string; test_cases_enabled?: boolean }> {
+    return request<{ id: string; test_cases_enabled?: boolean }>('/custom-problems', {
       method: 'POST',
       body: JSON.stringify(data || {}),
     });
@@ -346,6 +350,7 @@ export const api = {
       problem_statement?: string;
       code?: string;
       custom_test_cases?: CustomTestCase[];
+      test_cases_enabled?: boolean;
     }
   ): Promise<{ success: boolean }> {
     return request<{ success: boolean }>(`/custom-problems/${id}`, {
@@ -361,6 +366,7 @@ export const api = {
       custom_test_cases?: CustomTestCase[];
       title?: string;
       problem_statement?: string;
+      test_cases_enabled?: boolean;
     }
   ): Promise<ExecutionResult> {
     return request<ExecutionResult>(`/custom-problems/${id}/run`, {

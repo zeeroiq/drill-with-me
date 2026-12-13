@@ -61,6 +61,7 @@ adminCustomProblemsRouter.get('/', (req: Request, res: Response) => {
       cp.title,
       cp.problem_statement,
       cp.statement_hash,
+      cp.test_cases_enabled,
       cp.promoted_problem_id,
       cp.created_at,
       cp.updated_at,
@@ -77,6 +78,7 @@ adminCustomProblemsRouter.get('/', (req: Request, res: Response) => {
     title: string;
     problem_statement: string;
     statement_hash: string | null;
+    test_cases_enabled: number;
     promoted_problem_id: number | null;
     created_at: string;
     updated_at: string;
@@ -94,6 +96,7 @@ adminCustomProblemsRouter.get('/', (req: Request, res: Response) => {
     last_run_at: r.last_run_at,
     created_at: r.created_at,
     updated_at: r.updated_at,
+    test_cases_enabled: r.test_cases_enabled !== 0,
     promoted_problem_id: r.promoted_problem_id,
     is_promoted: r.promoted_problem_id !== null,
   }));
@@ -142,6 +145,7 @@ adminCustomProblemsRouter.get('/:id', (req: Request, res: Response) => {
       runtime_ms,
       output_summary,
       error_output,
+      test_cases_enabled,
       created_at
     FROM custom_problem_runs
     WHERE custom_problem_id = ?
@@ -165,12 +169,16 @@ adminCustomProblemsRouter.get('/:id', (req: Request, res: Response) => {
     code: problem.code,
     custom_test_cases: customTestCases,
     customTestCases,
+    test_cases_enabled: problem.test_cases_enabled !== 0,
     promoted_problem_id: problem.promoted_problem_id,
     is_promoted: problem.promoted_problem_id !== null,
     created_at: problem.created_at,
     updated_at: problem.updated_at,
     visitor: visitor || null,
-    runs,
+    runs: runs.map((r) => ({
+      ...r,
+      test_cases_enabled: r.test_cases_enabled !== 0,
+    })),
     promoted_problem: promotedProblem,
   });
 });

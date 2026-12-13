@@ -11,6 +11,8 @@ import {
   ArrowRight,
   Loader2,
   Code2,
+  Layers,
+  Terminal,
 } from 'lucide-react';
 
 export const ProblemListPage: React.FC = () => {
@@ -18,6 +20,7 @@ export const ProblemListPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [difficultyFilter, setDifficultyFilter] = useState<string>('ALL');
+  const [launchWithTestCases, setLaunchWithTestCases] = useState<boolean>(true);
 
   useEffect(() => {
     let isMounted = true;
@@ -128,17 +131,58 @@ export const ProblemListPage: React.FC = () => {
               <code className="text-sky-300 font-mono text-xs bg-slate-800/80 px-1.5 py-0.5 rounded border border-slate-700/60">
                 public class Main
               </code>
-              , provide custom stdin test cases, and verify output in real time.
+              , run with custom stdin test cases, or disable test cases to see program output and execution errors directly.
             </p>
           </div>
-          <div className="flex-shrink-0 flex items-center gap-3">
-            <Link
-              to="/custom"
-              className="px-5 py-3 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-semibold text-sm shadow-lg shadow-sky-600/30 hover:shadow-sky-500/40 transition-all flex items-center gap-2 group"
+          <div className="flex-shrink-0 flex flex-col items-stretch sm:items-end gap-2.5 w-full md:w-auto">
+            <div
+              role="group"
+              aria-label="Sandbox test cases option"
+              className="inline-flex bg-slate-950/80 p-1 rounded-xl border border-slate-700/80 self-start sm:self-end"
             >
-              <span>Launch Custom Sandbox</span>
+              <button
+                type="button"
+                aria-pressed={launchWithTestCases}
+                onClick={() => setLaunchWithTestCases(true)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                  launchWithTestCases
+                    ? 'bg-sky-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>With Test Cases</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={!launchWithTestCases}
+                onClick={() => setLaunchWithTestCases(false)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-1.5 ${
+                  !launchWithTestCases
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                <Terminal className="h-3.5 w-3.5" />
+                <span>No Test Cases</span>
+              </button>
+            </div>
+            <Link
+              to={launchWithTestCases ? '/custom?testCases=enabled' : '/custom?testCases=disabled'}
+              className="px-5 py-3 rounded-xl bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white font-semibold text-sm shadow-lg shadow-sky-600/30 hover:shadow-sky-500/40 transition-all flex items-center justify-center gap-2 group"
+            >
+              <span>
+                {launchWithTestCases
+                  ? 'Launch With Test Cases'
+                  : 'Launch Code-Only Sandbox'}
+              </span>
               <ArrowRight className="h-4 w-4 transform group-hover:translate-x-1 transition-transform" />
             </Link>
+            <span className="text-[11px] text-slate-400 sm:text-right">
+              {launchWithTestCases
+                ? 'Specify custom stdin & optional expected outputs (switchable anytime)'
+                : 'Just write Java code & view stdout or execution errors (switchable anytime)'}
+            </span>
           </div>
         </div>
       </div>
